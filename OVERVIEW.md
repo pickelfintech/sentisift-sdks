@@ -9,7 +9,7 @@ Current state of the SentiSift client SDKs in this repository (`pickel-fintech/s
 | Package | Version | Registry | Status |
 |---|---|---|---|
 | `sentisift` (Python SDK) | 0.1.3 | https://pypi.org/project/sentisift/ | Live. License: MIT (changed from Proprietary in 0.1.3). 0.1.0 yanked. |
-| `@sentisift/client` (Node SDK) | 0.1.3 | https://www.npmjs.com/package/@sentisift/client | Live. License: MIT (changed from custom-restrictive in 0.1.3). 0.1.0 deprecation pending (see RELEASE_RUNBOOK.md section 0.5). |
+| `@sentisift/client` (Node SDK) | 0.1.4 | https://www.npmjs.com/package/@sentisift/client | Live. License: MIT (changed from custom-restrictive in 0.1.3). 0.1.0 deprecation pending (see RELEASE_RUNBOOK.md section 0.5). |
 | `sentisift-mcp` (MCP server) | 0.1.3 | https://pypi.org/project/sentisift-mcp/ | Live. License: MIT (changed from Proprietary in 0.1.3). 0.1.0 yanked. |
 
 ## Endpoint coverage matrix

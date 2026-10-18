@@ -7,6 +7,12 @@
 #   - sdk-python-test: run pytest on every push touching python/
 #   - sdk-node-test: run vitest + typecheck on every push touching node/
 #   - sdk-mcp-test: run pytest on every push touching mcp/
+#   - sdk-bounded: every push and tag; every runtime dependency of the three
+#     packages stops below its next major (release_check/), and no tag
+#     publishes before it passes
+#   - sdk-released: every main pipeline; red while PyPI or npm serves another
+#     version or other requirements than the source names
+#     (release_check/check_released.py, which names the tag to push)
 #   - sdk-python-publish: publish to PyPI on tag push matching py-v*
 #   - sdk-node-publish: publish to npm on tag push matching node-v*
 #   - sdk-mcp-publish: publish to PyPI on tag push matching mcp-v*
@@ -44,6 +50,28 @@ default:
   interruptible: true
 
 # -----------------------------------------------------------------------
+# Every package: bounded dependencies, and the registries hold the source
+# -----------------------------------------------------------------------
+sdk-bounded:
+  stage: test
+  image: python:3.11-slim
+  rules:
+    - if: $CI_COMMIT_BRANCH
+    - if: $CI_COMMIT_TAG
+  before_script:
+    - pip install --quiet "pytest>=7,<9"
+  script:
+    - pytest release_check -v
+
+sdk-released:
+  stage: test
+  image: python:3.11-slim
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - python release_check/check_released.py
+
+# -----------------------------------------------------------------------
 # Python SDK
 # -----------------------------------------------------------------------
 sdk-python-test:
@@ -75,7 +103,7 @@ sdk-python-publish:
   id_tokens:
     PYPI_ID_TOKEN:
       aud: pypi
-  needs: [sdk-python-test]
+  needs: [sdk-python-test, sdk-bounded]
   before_script:
     - cd python
     - pip install --quiet build twine id
@@ -148,7 +176,7 @@ sdk-mcp-publish:
   id_tokens:
     PYPI_ID_TOKEN:
       aud: pypi
-  needs: [sdk-mcp-test]
+  needs: [sdk-mcp-test, sdk-bounded]
   before_script:
     - cd mcp
     - pip install --quiet build twine id
@@ -206,7 +234,7 @@ sdk-node-publish:
   image: node:24
   rules:
     - if: $CI_COMMIT_TAG =~ /^node-v[0-9]+\.[0-9]+\.[0-9]+$/
-  needs: [sdk-node-test]
+  needs: [sdk-node-test, sdk-bounded]
   # OIDC trusted publishing: GitLab mints these short-lived tokens per job. The
   # npm CLI auto-detects NPM_ID_TOKEN and exchanges it for a one-time publish
   # credential - no NPM_TOKEN, no .npmrc. SIGSTORE_ID_TOKEN lets npm attach a

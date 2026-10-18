@@ -4,6 +4,12 @@ All notable changes to the `sentisift` Python SDK are documented here.
 
 This project follows [Semantic Versioning](https://semver.org/). Before 1.0.0, minor-version bumps may include breaking changes; patch versions are always backward-compatible.
 
+## [0.1.4] - 2026-10-18
+
+### Changed
+
+- Every runtime dependency stops below its next major: `httpx>=0.25,<1` and `pydantic>=2.0,<3`. 0.1.3 asked `httpx>=0.25` and `pydantic>=2.0` alone, so httpx 1.0 or pydantic 3 would reach every fresh install, `uvx sentisift-mcp` included, and break it. No code changes.
+
 ## [0.1.3] - 2026-04-19
 
 ### Changed
