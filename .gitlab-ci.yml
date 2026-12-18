@@ -92,6 +92,11 @@ sdk-python-test:
 
 sdk-python-publish:
   stage: publish
+  # A publish runs on the deploy lane alone (the `deploy` tag, which ci-runner
+  # and ci-runner-deploy carry): the estate's test machines hold no publishing
+  # right (OVH heavy work, 18 Dec 2026), and a job that names an environment
+  # never runs there. All three publish jobs carry it.
+  tags: [deploy]
   image: python:3.11-slim
   rules:
     - if: $CI_COMMIT_TAG =~ /^py-v[0-9]+\.[0-9]+\.[0-9]+$/
@@ -161,6 +166,7 @@ sdk-mcp-test:
 
 sdk-mcp-publish:
   stage: publish
+  tags: [deploy]
   image: python:3.11-slim
   rules:
     - if: $CI_COMMIT_TAG =~ /^mcp-v[0-9]+\.[0-9]+\.[0-9]+$/
@@ -230,6 +236,7 @@ sdk-node-test:
 
 sdk-node-publish:
   stage: publish
+  tags: [deploy]
   # Trusted publishing needs npm >= 11.5.1 / Node >= 22.14; node:24 ships them.
   image: node:24
   rules:
