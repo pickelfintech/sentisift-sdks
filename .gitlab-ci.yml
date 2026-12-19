@@ -17,6 +17,13 @@
 #   - sdk-node-publish: publish to npm on tag push matching node-v*
 #   - sdk-mcp-publish: publish to PyPI on tag push matching mcp-v*
 #
+# How a change lands: it reaches main only after the four test jobs
+# (sdk-bounded, sdk-python-test, sdk-mcp-test, sdk-node-test) pass on its own
+# branch pf-gate/<sha>. Each test job's rules open with that branch, so there
+# all four run whatever their `changes:` say, and a red job there is allowed
+# to fail: it holds the change back from main and mails nobody. Main's own
+# pipeline then runs them again, with sdk-released.
+#
 # Publishing auth - all via Trusted Publishing (OIDC), no long-lived tokens:
 #   npm  - id_tokens in sdk-node-publish. Requires a Trusted Publisher for
 #          @sentisift/client registered at npmjs.com (Namespace pickel-fintech,
@@ -56,6 +63,8 @@ sdk-bounded:
   stage: test
   image: python:3.11-slim
   rules:
+    - if: $CI_COMMIT_BRANCH =~ /^pf-gate\//
+      allow_failure: true
     - if: $CI_COMMIT_BRANCH
     - if: $CI_COMMIT_TAG
   before_script:
@@ -78,6 +87,8 @@ sdk-python-test:
   stage: test
   image: python:3.11-slim
   rules:
+    - if: $CI_COMMIT_BRANCH =~ /^pf-gate\//
+      allow_failure: true
     - if: $CI_COMMIT_BRANCH
       changes:
         - python/**/*
@@ -151,6 +162,8 @@ sdk-mcp-test:
   stage: test
   image: python:3.11-slim
   rules:
+    - if: $CI_COMMIT_BRANCH =~ /^pf-gate\//
+      allow_failure: true
     - if: $CI_COMMIT_BRANCH
       changes:
         - mcp/**/*
@@ -221,6 +234,8 @@ sdk-node-test:
   stage: test
   image: node:20-slim
   rules:
+    - if: $CI_COMMIT_BRANCH =~ /^pf-gate\//
+      allow_failure: true
     - if: $CI_COMMIT_BRANCH
       changes:
         - node/**/*
