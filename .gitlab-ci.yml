@@ -50,7 +50,10 @@
 #   git tag py-v0.X.Y    -> triggers PyPI publish (sentisift)
 #   git tag mcp-v0.X.Y   -> triggers PyPI publish (sentisift-mcp)
 #   git tag node-v0.X.Y  -> triggers npm publish (@sentisift/client)
-#   git push origin <tag>
+#   git push origin refs/tags/<tag>
+#   A tag never moves. A release whose publish job failed before its registry
+#   took the version is tagged again as <tag>-r2 on the commit that mends it,
+#   and publishes the same version.
 
 stages:
   - test
@@ -125,7 +128,7 @@ sdk-python-publish:
   tags: [deploy]
   image: python:3.11-slim
   rules:
-    - if: $CI_COMMIT_TAG =~ /^py-v[0-9]+\.[0-9]+\.[0-9]+$/
+    - if: $CI_COMMIT_TAG =~ /^py-v[0-9]+\.[0-9]+\.[0-9]+(-r[0-9]+)?$/
   # PyPI Trusted Publishing for `sentisift` requires environment="publish-pypi"
   # in the OIDC claim. Configured at pypi.org/manage/project/sentisift/settings/publishing.
   environment:
@@ -142,6 +145,7 @@ sdk-python-publish:
     - |
       SDK_VERSION=$(grep -oE 'version = "[^"]+"' pyproject.toml | head -1 | cut -d'"' -f2)
       TAG_VERSION="${CI_COMMIT_TAG#py-v}"
+      TAG_VERSION="${TAG_VERSION%-r*}"
       if [ "$SDK_VERSION" != "$TAG_VERSION" ]; then
         echo "Version mismatch: tag=$TAG_VERSION, pyproject=$SDK_VERSION"
         exit 1
@@ -198,7 +202,7 @@ sdk-mcp-publish:
   tags: [deploy]
   image: python:3.11-slim
   rules:
-    - if: $CI_COMMIT_TAG =~ /^mcp-v[0-9]+\.[0-9]+\.[0-9]+$/
+    - if: $CI_COMMIT_TAG =~ /^mcp-v[0-9]+\.[0-9]+\.[0-9]+(-r[0-9]+)?$/
   # `sentisift-mcp` MUST use a different environment name than `sentisift`
   # so PyPI can disambiguate which project's trusted publisher to mint the
   # OIDC token for. Without a distinct env name, both publishers match the
@@ -219,6 +223,7 @@ sdk-mcp-publish:
     - |
       SDK_VERSION=$(grep -oE 'version = "[^"]+"' pyproject.toml | head -1 | cut -d'"' -f2)
       TAG_VERSION="${CI_COMMIT_TAG#mcp-v}"
+      TAG_VERSION="${TAG_VERSION%-r*}"
       if [ "$SDK_VERSION" != "$TAG_VERSION" ]; then
         echo "Version mismatch: tag=$TAG_VERSION, pyproject=$SDK_VERSION"
         exit 1
@@ -273,18 +278,20 @@ sdk-node-publish:
   # Trusted publishing needs npm >= 11.5.1 / Node >= 22.14; node:24 ships them.
   image: node:24
   rules:
-    - if: $CI_COMMIT_TAG =~ /^node-v[0-9]+\.[0-9]+\.[0-9]+$/
+    - if: $CI_COMMIT_TAG =~ /^node-v[0-9]+\.[0-9]+\.[0-9]+(-r[0-9]+)?$/
   needs: [sdk-node-test, sdk-bounded, sdk-contract]
   # OIDC trusted publishing: GitLab mints these short-lived tokens per job. The
   # npm CLI auto-detects NPM_ID_TOKEN and exchanges it for a one-time publish
-  # credential - no NPM_TOKEN, no .npmrc. SIGSTORE_ID_TOKEN lets npm attach a
-  # build-provenance attestation. Requires the @sentisift/client Trusted
+  # credential - no NPM_TOKEN, no .npmrc. Requires the @sentisift/client Trusted
   # Publisher to be registered on npmjs.com first (see header + RELEASE_RUNBOOK).
   id_tokens:
     NPM_ID_TOKEN:
       aud: "npm:registry.npmjs.org"
-    SIGSTORE_ID_TOKEN:
-      aud: sigstore
+  # No build-provenance attestation: npm takes one only from GitLab's own runners,
+  # and this job runs on ours. 24 Dec 2026, node-v0.2.0: npm signed the job in,
+  # then answered 422 to the attestation, and published nothing.
+  variables:
+    NPM_CONFIG_PROVENANCE: "false"
   before_script:
     - cd node
     - npm install -g npm@latest   # guarantee npm >= 11.5.1 regardless of base image
@@ -294,6 +301,7 @@ sdk-node-publish:
     - |
       PKG_VERSION=$(node -p "require('./package.json').version")
       TAG_VERSION="${CI_COMMIT_TAG#node-v}"
+      TAG_VERSION="${TAG_VERSION%-r*}"
       if [ "$PKG_VERSION" != "$TAG_VERSION" ]; then
         echo "Version mismatch: tag=$TAG_VERSION, package.json=$PKG_VERSION"
         exit 1

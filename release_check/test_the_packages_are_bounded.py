@@ -8,6 +8,7 @@ serve. No test here reaches the network.
 """
 import json
 import re
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -112,6 +113,35 @@ def test_every_node_file_names_the_same_version():
     assert (lock["version"], lock["packages"][""]["version"]) == (version, version)
     assert f'SDK_VERSION = "{version}"' in (node / "src" / "version.ts").read_text(encoding="utf-8")
     assert f"## [{version}]" in (node / "CHANGELOG.md").read_text(encoding="utf-8")
+
+
+def _publish_job(name):
+    text = (REPO / ".gitlab-ci.yml").read_text(encoding="utf-8")
+    return re.search(rf"^{name}:\n(?:[ #\n].*\n?|\n)*", text, re.M).group(0)
+
+
+@pytest.mark.parametrize("job, prefix", [
+    ("sdk-python-publish", "py"), ("sdk-mcp-publish", "mcp"), ("sdk-node-publish", "node")])
+def test_a_release_can_be_tagged_again_and_publishes_the_same_version(job, prefix):
+    """A tag never moves, so a publish that failed before its registry took the version needs a second name for it."""
+    text = _publish_job(job)
+    rule = re.search(r"CI_COMMIT_TAG =~ /(.+)/$", text, re.M).group(1)
+    strip = "\n".join(re.findall(r"^\s+(TAG_VERSION=.+)$", text, re.M))
+    for tag, version in ((f"{prefix}-v0.2.0", "0.2.0"), (f"{prefix}-v0.2.0-r2", "0.2.0"), (f"{prefix}-v1.10.3-r12", "1.10.3")):
+        assert re.search(rule, tag), tag
+        said = subprocess.run(["sh", "-c", f'{strip}\nprintf %s "$TAG_VERSION"'], env={"CI_COMMIT_TAG": tag},
+                              capture_output=True, text=True, timeout=30, check=True)
+        assert said.stdout == version
+    for tag in (f"{prefix}-v0.2", f"{prefix}-v0.2.0-beta", f"{prefix}-v0.2.0-r"):
+        assert not re.search(rule, tag), tag
+
+
+def test_the_node_release_asks_npm_for_no_attestation_our_runners_cannot_give():
+    """24 Dec 2026: npm answered 422 to node-v0.2.0, "Unsupported GitLab CI runner environment: self-hosted"."""
+    text = _publish_job("sdk-node-publish")
+    assert "tags: [deploy]" in text
+    assert 'NPM_CONFIG_PROVENANCE: "false"' in text
+    assert "SIGSTORE_ID_TOKEN" not in text
 
 
 def _pkg(name):

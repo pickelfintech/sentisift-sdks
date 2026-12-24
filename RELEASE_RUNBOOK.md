@@ -48,7 +48,7 @@ Before 1.0.0 a patch never breaks code, and a minor may. A minor says how in its
    git tag -a mcp-v0.N.P -m "sentisift-mcp 0.N.P" && git push origin mcp-v0.N.P
    git tag -a node-v0.N.P -m "@sentisift/client 0.N.P" && git push origin node-v0.N.P
    ```
-   A tag publishes for everyone, and neither registry takes a version back. The owner says yes first.
+   A tag publishes for everyone, and neither registry takes a version back. The owner says yes first. A tag never moves either: a release whose publish job failed before its registry took the version is tagged again as `node-v0.N.P-r2`, on the commit that mends it, and publishes the same version.
 6. **Proof, with no key.** Run main's `sdk-released` again: it turns green when both registries serve the three versions with the requirements the source names. Then install each package fresh and read the contract through it. `SENTISIFT_BASE_URL` points a package at a server of your own that serves the two answers of `contract/samples.json`.
 
 ## Publishing rights
@@ -57,7 +57,7 @@ Every job publishes by OIDC, so no token stands anywhere.
 
 - **PyPI** mints a short-lived token for a Trusted Publisher (pypi.org, each project's Publishing page). The two projects have an environment each, `publish-pypi` for `sentisift` and `publish-pypi-mcp` for `sentisift-mcp`. With one environment for both, PyPI mints a token for the wrong project and the upload answers 403.
 - **npm** reads the job's `NPM_ID_TOKEN` itself (npm 11.5.1 or newer, so the job runs on `node:24`). The Trusted Publisher stands at npmjs.com, `@sentisift/client`, Settings: namespace `pickel-fintech`, project `sentisift-sdks`, CI file `.gitlab-ci.yml`, no environment. A published version shows `_npmUser.trustedPublisher.id: "gitlab"` at `https://registry.npmjs.org/@sentisift%2Fclient/<version>`.
-- The three publish jobs run on the deploy lane alone (`tags: [deploy]`).
+- The three publish jobs run on the deploy lane alone (`tags: [deploy]`), on runners of our own. npm takes a build-provenance attestation only from GitLab's own runners, so `sdk-node-publish` asks for none (`NPM_CONFIG_PROVENANCE: "false"`).
 - `py-v*`, `mcp-v*` and `node-v*` are protected tags in GitLab.
 
 ## When something fails
@@ -67,6 +67,7 @@ Every job publishes by OIDC, so no token stands anywhere.
 | `sdk-contract` is red | The API's contract moved | "When the API's contract moves", above |
 | `sdk-released` is red after a landing | The source names a version its registry does not hold | Push the tag it names |
 | 403 from `upload.pypi.org` after a good mint | Two publishers match one claim | Each PyPI job keeps its own environment |
+| 422 "Error verifying sigstore provenance bundle" from npm | The job asked for a provenance attestation on a runner of our own | Keep `NPM_CONFIG_PROVENANCE: "false"`, then tag the mended commit with `-r2` |
 | "Version mismatch" in a publish job | The tag and the manifest differ | Fix the version in a new commit, then tag that one |
 | `pip` finds the version before | Its index cache | `pip install --no-cache-dir`, or read `https://pypi.org/pypi/<name>/json` |
 

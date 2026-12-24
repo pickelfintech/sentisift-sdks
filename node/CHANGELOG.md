@@ -18,6 +18,7 @@ Upgrade from any 0.1.x. From 25 May 2026 the API's answer carries no `status`, s
 - SentiSift's own comments arrive in `result.influence_comments`. Code that draws `result.comments` alone draws no enhancement comment until it merges the two by `timestamp`.
 - `articleText`, `title`, `tone`, `source` and `category` are accepted and not sent. The API reads the article from `articleUrl`.
 - A 404 throws `SentiSiftNotFoundError`, a kind of `SentiSiftServerError`, so a check written for 0.1.x still catches it.
+- This release carries no build-provenance attestation. npm takes one only from GitLab's own runners, and the publishing job runs on ours.
 
 ### Added
 
