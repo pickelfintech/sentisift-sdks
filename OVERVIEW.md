@@ -8,8 +8,8 @@ Current state of the SentiSift client SDKs in this repository (`pickel-fintech/s
 
 | Package | Version | Registry | Status |
 |---|---|---|---|
-| `sentisift` (Python SDK) | 0.2.0 | https://pypi.org/project/sentisift/ | MIT. 0.1.0 is yanked, and 0.1.1 to 0.1.4 cannot read the API's answers. |
-| `@sentisift/client` (Node SDK) | 0.2.0 | https://www.npmjs.com/package/@sentisift/client | MIT. The types of 0.1.x describe an answer the API ended on 25 May 2026. |
+| `sentisift` (Python SDK) | 0.2.0 | https://pypi.org/project/sentisift/ | MIT. 0.1.0 to 0.1.4 are yanked: they cannot read the API's answers. |
+| `@sentisift/client` (Node SDK) | 0.2.0 | https://www.npmjs.com/package/@sentisift/client | MIT. 0.1.0 to 0.1.4 are deprecated: their types describe an answer the API ended on 25 May 2026. |
 | `sentisift-mcp` (MCP server) | 0.2.0 | https://pypi.org/project/sentisift-mcp/ | MIT. 0.1.0 is yanked. |
 
 ## Endpoint coverage matrix
@@ -57,7 +57,7 @@ If you add a new customer-facing endpoint to the API, update all three artifacts
 
 ### 0.2.0 (2026-12-24)
 
-The three packages read the API's answers again. From 25 May 2026 the Python SDK refused every `analyze` and `get_results` answer, the MCP server's two main tools failed with it, and the Node types described an answer the API no longer sent. One `AnalyzeResponse` replaces the two old shapes, code written for 0.1.x keeps running, and tests hold every package to the contract.
+The three packages read the API's answers again. From 25 May 2026 the Python SDK refused every `analyze` and `get_results` answer, the MCP server's two main tools failed with it, and the Node types described an answer the API no longer sent. One `AnalyzeResponse` replaces the two old shapes, code written for 0.1.x keeps running, and tests hold every package to the contract. The Python SDK's 0.1.0 to 0.1.4 are yanked on PyPI since that day, each with a reason that names 0.2.0, and the Node SDK's 0.1.0 to 0.1.4 are deprecated on npm in the same words.
 
 ### 0.1.4 (Python and MCP 2026-10-18, Node 2026-07-18)
 
@@ -77,7 +77,7 @@ Patch release fixing a `HealthResponse.progress` schema mismatch in both Python 
 
 ### 0.1.0 (2026-04-18) — yanked
 
-First public release for all three packages. Python and Node SDKs cover the four customer endpoints with retries, typed exceptions, and typed responses. MCP server exposes those same endpoints as four MCP tools (`analyze_comments`, `get_balance`, `get_health`, `get_article_results`). Yanked from PyPI on 2026-04-18 due to the `HealthResponse.progress` schema bug; use 0.1.1.
+First public release for all three packages. Python and Node SDKs cover the four customer endpoints with retries, typed exceptions, and typed responses. MCP server exposes those same endpoints as four MCP tools (`analyze_comments`, `get_balance`, `get_health`, `get_article_results`). Yanked from PyPI on 2026-04-18 for the `HealthResponse.progress` schema bug. Use 0.2.0.
 
 Per-package changelogs:
 - [Python CHANGELOG](./python/CHANGELOG.md)

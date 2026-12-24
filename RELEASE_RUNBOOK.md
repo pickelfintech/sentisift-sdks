@@ -76,5 +76,5 @@ Every job publishes by OIDC, so no token stands anywhere.
 
 Publish the fix as a new version first. Then the owner, signed in:
 
-- **PyPI:** yank the broken version on its release page (`https://pypi.org/manage/project/<name>/release/<version>/`). An install that pins it still works, and one that does not passes it by.
-- **npm:** `npm deprecate "@sentisift/client@<range>" "<what is wrong and which version to use>"`.
+- **PyPI:** yank the broken version on its release page (`https://pypi.org/manage/project/<name>/release/<version>/`). An install that pins it exactly (`==`) still works and shows the reason you typed. Any other passes it by, so a range that allows yanked versions alone (`<0.2`) finds nothing and fails.
+- **npm:** `npm login --auth-type=web`, then `npm deprecate "@sentisift/client@<range>" "<what is wrong and which version to use>"`, then `npm logout`. npm opens a page in the browser for the sign-in and a second one for the deprecation. The account confirms each with its security key, and a page lives five minutes. Past them npm asks for a username and a password, which that account cannot finish: press Control+C and start again. npm's site itself deprecates the whole package alone.

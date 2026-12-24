@@ -139,7 +139,7 @@
       "get": {
         "tags": ["Results"],
         "summary": "Retrieve processed results for an article",
-        "description": "Fetch already-processed, scored and moderated comments for a given article URL. Does not trigger new processing or generate Discussion Enhancement comments. Free and Starter tiers return the queued state only (empty `comments[]` with a current `buffered_count`). Professional and Enterprise tiers return the full scored history accumulated across batches.",
+        "description": "Returns the article's full moderated history on every plan: the scored comments of every batch that passed moderation. `buffered_count` says how many comments still wait. A read starts no processing and generates no Discussion Enhancement comments.",
         "operationId": "getResults",
         "security": [{"ApiKeyAuth": []}],
         "parameters": [
