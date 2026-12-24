@@ -68,6 +68,7 @@ Every job publishes by OIDC, so no token stands anywhere.
 | `sdk-released` is red after a landing | The source names a version its registry does not hold | Push the tag it names |
 | 403 from `upload.pypi.org` after a good mint | Two publishers match one claim | Each PyPI job keeps its own environment |
 | 422 "Error verifying sigstore provenance bundle" from npm | The job asked for a provenance attestation on a runner of our own | Keep `NPM_CONFIG_PROVENANCE: "false"`, then tag the mended commit with `-r2` |
+| `ENEEDAUTH` from npm | The job waited for room on a full runner past the few minutes npm takes its token | The job tries again by itself, twice. After that, press Retry when the runner has room |
 | "Version mismatch" in a publish job | The tag and the manifest differ | Fix the version in a new commit, then tag that one |
 | `pip` finds the version before | Its index cache | `pip install --no-cache-dir`, or read `https://pypi.org/pypi/<name>/json` |
 

@@ -280,6 +280,13 @@ sdk-node-publish:
   rules:
     - if: $CI_COMMIT_TAG =~ /^node-v[0-9]+\.[0-9]+\.[0-9]+(-r[0-9]+)?$/
   needs: [sdk-node-test, sdk-bounded, sdk-contract]
+  # GitLab makes the job's npm token as the job starts, and npm takes it for a few
+  # minutes alone. 24 Dec 2026: the job waited 8 minutes for room on a full runner
+  # and npm answered ENEEDAUTH, then the same job, let in at once, published. Each
+  # try brings a new token, and a version npm holds is never published twice.
+  retry:
+    max: 2
+    when: script_failure
   # OIDC trusted publishing: GitLab mints these short-lived tokens per job. The
   # npm CLI auto-detects NPM_ID_TOKEN and exchanges it for a one-time publish
   # credential - no NPM_TOKEN, no .npmrc. Requires the @sentisift/client Trusted

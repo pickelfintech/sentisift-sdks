@@ -144,6 +144,11 @@ def test_the_node_release_asks_npm_for_no_attestation_our_runners_cannot_give():
     assert "SIGSTORE_ID_TOKEN" not in text
 
 
+def test_the_node_release_tries_again_with_a_new_token():
+    """24 Dec 2026: the job waited 8 minutes for room, npm no longer took its token, and the next try published."""
+    assert re.search(r"^  retry:\n    max: 2\n    when: script_failure$", _publish_job("sdk-node-publish"), re.M)
+
+
 def _pkg(name):
     return next(p for p in check_released.PACKAGES if p.name == name)
 
