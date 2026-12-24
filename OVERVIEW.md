@@ -2,15 +2,15 @@
 
 Current state of the SentiSift client SDKs in this repository (`pickel-fintech/sentisift-sdks`). The full SentiSift API service lives in a separate, private repository.
 
-**Last updated:** 2026-04-18
+**Last updated:** 2026-12-24
 
 ## Published versions
 
 | Package | Version | Registry | Status |
 |---|---|---|---|
-| `sentisift` (Python SDK) | 0.1.3 | https://pypi.org/project/sentisift/ | Live. License: MIT (changed from Proprietary in 0.1.3). 0.1.0 yanked. |
-| `@sentisift/client` (Node SDK) | 0.1.4 | https://www.npmjs.com/package/@sentisift/client | Live. License: MIT (changed from custom-restrictive in 0.1.3). 0.1.0 deprecation pending (see RELEASE_RUNBOOK.md section 0.5). |
-| `sentisift-mcp` (MCP server) | 0.1.3 | https://pypi.org/project/sentisift-mcp/ | Live. License: MIT (changed from Proprietary in 0.1.3). 0.1.0 yanked. |
+| `sentisift` (Python SDK) | 0.2.0 | https://pypi.org/project/sentisift/ | MIT. 0.1.0 is yanked, and 0.1.1 to 0.1.4 cannot read the API's answers. |
+| `@sentisift/client` (Node SDK) | 0.2.0 | https://www.npmjs.com/package/@sentisift/client | MIT. The types of 0.1.x describe an answer the API ended on 25 May 2026. |
+| `sentisift-mcp` (MCP server) | 0.2.0 | https://pypi.org/project/sentisift-mcp/ | MIT. 0.1.0 is yanked. |
 
 ## Endpoint coverage matrix
 
@@ -27,6 +27,8 @@ SDK methods and MCP tools that map to API endpoints. When a new endpoint is adde
 | `POST /api/v1/billing/handshake` | Not exposed | Not exposed | Not exposed | Browser-only (Tranzila Hosted Fields required) |
 | `POST /api/v1/billing/complete` | Not exposed | Not exposed | Not exposed | Browser-only |
 | `POST /api/v1/billing/paypal-subscribe` | Not exposed | Not exposed | Not exposed | Browser-only (PayPal JS SDK required) |
+
+Every package reads one contract, `contract/openapi.json`, a byte copy of https://sentisift.com/openapi.json (`RELEASE_RUNBOOK.md`, "The contract").
 
 If you add a new customer-facing endpoint to the API, update all three artifacts in the same commit and add a row here. The MCP server is a thin wrapper over the Python SDK: bumping the Python SDK version automatically makes the new method available for the MCP server to expose (you still need to add the `@mcp.tool` decorator explicitly).
 
@@ -48,9 +50,18 @@ If you add a new customer-facing endpoint to the API, update all three artifacts
 
 ## Known divergences (artifacts vs API)
 
-None as of 0.1.1. All three packages mirror every customer-facing endpoint with consistent semantics. The `HealthResponse.progress` schema mismatch that affected 0.1.0 was fixed in 0.1.1.
+- `analyze` and `get_results`: none. Tests hold every model and type to the contract, field for field.
+- `get_usage` and `get_health`: hand-written models that no test holds to the contract yet.
 
 ## Release history
+
+### 0.2.0 (2026-12-24)
+
+The three packages read the API's answers again. From 25 May 2026 the Python SDK refused every `analyze` and `get_results` answer, the MCP server's two main tools failed with it, and the Node types described an answer the API no longer sent. One `AnalyzeResponse` replaces the two old shapes, code written for 0.1.x keeps running, and tests hold every package to the contract.
+
+### 0.1.4 (Python and MCP 2026-10-18, Node 2026-07-18)
+
+Python and MCP: every runtime dependency stops below its next major. Node: publishing by OIDC. No code changes.
 
 ### 0.1.3 (2026-04-19)
 
@@ -75,6 +86,5 @@ Per-package changelogs:
 
 ## Planned next
 
-- 0.2.0: integration tests against a live test API key (requires a GitLab CI secret).
-- 0.3.0: Python async variant (`AsyncSentiSift`) using `httpx.AsyncClient`.
-- Eventually 1.0.0: API commits to stability (post-10-customer milestone).
+- `get_usage` and `get_health` held to the contract the same way.
+- A Python async variant (`AsyncSentiSift`) on `httpx.AsyncClient`.

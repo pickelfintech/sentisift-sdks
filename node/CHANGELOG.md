@@ -4,6 +4,31 @@ All notable changes to the `@sentisift/client` Node SDK are documented here.
 
 This project follows [Semantic Versioning](https://semver.org/). Before 1.0.0, minor-version bumps may include breaking changes; patch versions are always backward-compatible.
 
+## [0.2.0] - 2026-12-24
+
+Upgrade from any 0.1.x. From 25 May 2026 the API's answer carries no `status`, so with 0.1.x `result.status` reads `undefined` and code written from the README draws nothing.
+
+### Fixed
+
+- The types and the client read the API's answer again: one `AnalyzeResponse` with every field https://sentisift.com/openapi.json names. A test holds each interface to a copy of that file, member for member.
+- `SDK_VERSION`, and with it the User-Agent, says the package's own version. 0.1.4 said 0.1.3.
+
+### Changed
+
+- SentiSift's own comments arrive in `result.influence_comments`. Code that draws `result.comments` alone draws no enhancement comment until it merges the two by `timestamp`.
+- `articleText`, `title`, `tone`, `source` and `category` are accepted and not sent. The API reads the article from `articleUrl`.
+- A 404 throws `SentiSiftNotFoundError`, a kind of `SentiSiftServerError`, so a check written for 0.1.x still catches it.
+
+### Added
+
+- `result.delivered`: true when the answer carries a processing window's result or an article's history.
+- `waitForResults()`: sends a batch and waits, by the server's own clock, until a window delivers it.
+- `VoteUpdates` and `Comment.reply_to`, and `SENTISIFT_BASE_URL` where no `baseUrl` is passed.
+
+### Deprecated
+
+- `result.status`, `BufferedResponse` and `ProcessedResponse`. Each still works. The README's "Upgrading from 0.1.x" names what to read.
+
 ## [0.1.4] - 2026-07-18
 
 ### Changed

@@ -17,8 +17,9 @@ import traceback
 from typing import Annotated, Any
 
 from fastmcp import FastMCP
-
+from pydantic import BaseModel
 from sentisift import SentiSift, SentiSiftError
+
 from sentisift_mcp._version import __version__
 
 # Module-level logger. MCP hosts usually capture stderr from the server
@@ -46,10 +47,14 @@ _MCP_USER_AGENT = (
 mcp: FastMCP = FastMCP(
     name="SentiSift",
     instructions=(
-        "SentiSift analyzes comment sections: filters bots, spam, and "
-        "commercial content; scores sentiment; reveals crowd-level "
-        "themes; and on paid tiers adds interleaved Influence comments "
-        "when a discussion skews negative.\n\n"
+        "SentiSift moderates comment sections. It removes bots, spam and "
+        "commercial comments, labels the sentiment of every comment it keeps, "
+        "and on Professional and Enterprise reads the crowd's themes and mood "
+        "and adds comments of its own disclosed persona.\n\n"
+        "SentiSift processes comments in windows. The first analyze_comments "
+        "call for an article queues them and answers at once with an empty "
+        "'comments'. Call again after 'seconds_until_next_processing' seconds, "
+        "with the same comments, and the answer carries the results.\n\n"
         "Primary tool: analyze_comments. Supporting tools: get_balance, "
         "get_health, get_article_results.\n\n"
         "The user must have a SentiSift API key set as the "
@@ -73,19 +78,23 @@ def _get_client() -> SentiSift:
     return _client
 
 
-def _serialize(obj: Any) -> Any:
-    """Convert Pydantic models / dataclasses to plain dicts.
+def _wire(answer: BaseModel) -> dict[str, Any]:
+    """The API's own body: every field it sent, and none it did not."""
+    return answer.model_dump(mode="json", exclude_unset=True)
 
-    FastMCP can serialize dicts and primitives directly; Pydantic v2
-    models have a model_dump() method that produces a JSON-safe dict.
+
+def _failed(tool: str, err: SentiSiftError) -> dict[str, Any]:
+    """What a tool answers when its call failed, so the assistant reads why and follows the link.
+
+    The traceback goes to stderr, which MCP hosts keep in their own logs.
     """
-    if hasattr(obj, "model_dump"):
-        return obj.model_dump()
-    if isinstance(obj, list):
-        return [_serialize(x) for x in obj]
-    if isinstance(obj, dict):
-        return {k: _serialize(v) for k, v in obj.items()}
-    return obj
+    logger.error("%s failed: %s\n%s", tool, err, traceback.format_exc())
+    return {
+        "status": "error",
+        "error": err.message,
+        "docs_url": err.docs_url,
+        "request_id": err.request_id,
+    }
 
 
 # ----------------------------------------------------------------------
@@ -100,66 +109,46 @@ def analyze_comments(
     ],
     comments: Annotated[
         list[dict],
-        "Array of comment objects. Each must have 'text' (str), 'author' (str), and 'time' (ISO 8601 str). "
-        "Optional fields: 'likes' (int), 'dislikes' (int), 'is_reply' (bool). "
-        "If real author/time are unknown, synthesize stable placeholders "
+        "The comments. Each has 'text' (str), 'author' (str) and 'time' (ISO 8601 str), and may have "
+        "'likes' (int), 'dislikes' (int), 'is_reply' (bool) and 'reply_to' (str, the parent comment). "
+        "Sending a comment again with its current votes is free: it is neither moderated nor billed twice. "
+        "Where the real author or time is unknown, use stable placeholders "
         "(e.g. author='anonymous-1', time='2026-04-18T10:00:00').",
     ],
-    article_text: Annotated[
-        str | None,
-        "Full article body. STRONGLY RECOMMENDED on the first call for each article (we cache it "
-        "and use it for contextual analysis and Influence generation). Skip on later calls for the "
-        "same article URL.",
-    ] = None,
-    title: Annotated[str | None, "Article title, for the article profile."] = None,
-    tone: Annotated[
-        str | None,
-        "Brand voice for Influence comments when applicable (e.g. 'professional and measured', "
-        "'warm and community-oriented'). Pro/Enterprise tiers only.",
-    ] = None,
 ) -> dict:
-    """Submit a batch of comments to SentiSift for moderation and analysis.
+    """Send comments of one article to SentiSift and take the results that are ready.
 
-    Returns a response with status='buffered' (accepted, not yet analyzed,
-    nothing charged) or status='processed' (full analysis returned).
+    HOW TO READ THE ANSWER. It has one shape on every call:
 
-    Processed responses include per-comment sentiment labels (Toxic,
-    Negative, Neutral, Positive, Saccharine), bot/spam flags (the
-    response 'comments' array has those removed), composite scores, and
-    on Professional/Enterprise tiers, crowd-level 'intelligence'
-    (discussion_themes, omega_ratio, sentiment_balance) plus interleaved
-    Influence comments marked with is_influence=true.
+    - 'comments' empty and 'buffered_count' above 0: the comments wait for
+      the next processing window. Tell the user, and call this tool again
+      with the same comments after 'seconds_until_next_processing' seconds.
+    - 'comments' filled: a window's results. Bots, spam and commercial
+      comments are already out, counted in 'moderation.removal_breakdown'.
+      Each comment has a 'sentiment_label' (Toxic, Negative, Neutral,
+      Positive, Saccharine) and a 'composite_score'. A window is delivered
+      once, so keep what arrives.
+    - 'influence_comments': comments SentiSift's own disclosed persona wrote
+      (Professional and Enterprise). Place them among 'comments' by
+      'timestamp', each under its 'persona_display_name' unchanged.
+    - 'intelligence': the crowd's themes and mood (Professional and
+      Enterprise), else null. It can arrive with empty 'comments' when only
+      votes changed.
+    - 'message': empty unless the user has something to do, such as topping
+      up a balance that cannot carry the queue.
+    - 'status' is there only on a failure, as "error", with 'error' and a
+      'docs_url' that names the fix.
 
-    Comments are buffered per article until a processing threshold is
-    reached, then all accumulated comments are analyzed together. You
-    are billed only when processing occurs.
+    Only new comments are billed, when a window processes them: 'net_new' says
+    how many this call added, 'comments_used' how many were billed.
 
-    Batch size caps: 50 comments per call on the Free tier, 2000 on
-    paid tiers.
+    A call takes up to 50 comments on the Free tier and 10000 on paid tiers.
+    SentiSift reads the article from its URL, so send no article text.
     """
     try:
-        result = _get_client().analyze(
-            article_url=article_url,
-            comments=comments,
-            article_text=article_text,
-            title=title,
-            tone=tone,
-        )
-        return _serialize(result)
+        return _wire(_get_client().analyze(article_url=article_url, comments=comments))
     except SentiSiftError as err:
-        # Log full traceback so the customer (via their MCP host's stderr
-        # capture) can see what went wrong. Still return an error dict so
-        # the LLM can read the error message and respond intelligently
-        # rather than surfacing a protocol-level failure.
-        logger.error(
-            "analyze_comments failed: %s\n%s", err, traceback.format_exc(),
-        )
-        return {
-            "status": "error",
-            "error": str(err.message) if hasattr(err, "message") else str(err),
-            "docs_url": err.docs_url,
-            "request_id": err.request_id,
-        }
+        return _failed("analyze_comments", err)
 
 
 @mcp.tool
@@ -180,23 +169,18 @@ def get_balance() -> dict:
     or whether a feature is available on their tier.
     """
     try:
-        return _serialize(_get_client().get_usage())
+        return _wire(_get_client().get_usage())
     except SentiSiftError as err:
-        logger.error("get_balance failed: %s\n%s", err, traceback.format_exc())
-        return {
-            "status": "error",
-            "error": str(err.message) if hasattr(err, "message") else str(err),
-            "docs_url": err.docs_url,
-        }
+        return _failed("get_balance", err)
 
 
 @mcp.tool
 def get_health() -> dict:
     """Check if the SentiSift service is ready to handle requests.
 
-    Returns {'status': 'ready'} when models are loaded and requests
-    will be served normally, or {'status': 'loading', 'progress': 0.4}
-    during a cold start (usually 10-60 seconds after a restart).
+    Returns 'status' "ready" when the models are loaded, or "loading" during
+    a cold start (usually 10-60 seconds after a restart), with 'progress'
+    saying how many of them are in.
 
     Call this before a large batch analysis if response latency matters,
     or when diagnosing 'service appears slow' complaints. The
@@ -204,14 +188,9 @@ def get_health() -> dict:
     with retries, so this is typically informational.
     """
     try:
-        return _serialize(_get_client().get_health())
+        return _wire(_get_client().get_health())
     except SentiSiftError as err:
-        logger.error("get_health failed: %s\n%s", err, traceback.format_exc())
-        return {
-            "status": "error",
-            "error": str(err.message) if hasattr(err, "message") else str(err),
-            "docs_url": err.docs_url,
-        }
+        return _failed("get_health", err)
 
 
 @mcp.tool
@@ -221,33 +200,20 @@ def get_article_results(
         "Full URL of the article to retrieve processed results for.",
     ],
 ) -> dict:
-    """Fetch already-processed, scored comments for an article URL.
+    """Read an article's moderated history and its queue.
 
-    Does NOT trigger new processing and does NOT generate Influence
-    comments (Influence only appears in analyze_comments responses).
+    The answer has the shape analyze_comments answers: the history in
+    'comments', SentiSift's own comments in 'influence_comments' and the queue
+    in 'buffered_count'. It starts no processing and bills nothing.
 
-    Tier behavior:
-      - Free/Starter: returns the buffered state only (processed
-        comments are delivered inline via analyze_comments).
-      - Professional/Enterprise: returns the full scored history
-        accumulated across batches.
-
-    Use this when the user asks for historical sentiment of an article
-    already submitted previously, or to check how a discussion has
-    evolved since the last analyze_comments call.
+    Use this when the user asks about an article whose comments were sent
+    before, or how its discussion moved since the last analyze_comments call.
+    An article this account never sent comments for answers status "error".
     """
     try:
-        return _serialize(_get_client().get_results(article_url=article_url))
+        return _wire(_get_client().get_results(article_url=article_url))
     except SentiSiftError as err:
-        logger.error(
-            "get_article_results failed: %s\n%s", err, traceback.format_exc(),
-        )
-        return {
-            "status": "error",
-            "error": str(err.message) if hasattr(err, "message") else str(err),
-            "docs_url": err.docs_url,
-            "request_id": err.request_id,
-        }
+        return _failed("get_article_results", err)
 
 
 # ----------------------------------------------------------------------

@@ -1,6 +1,6 @@
 {
   "name": "@sentisift/client",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "description": "Official TypeScript/JavaScript client for the SentiSift comment-moderation and intelligence API.",
   "license": "MIT",
   "author": "Pickel Fintech <tom@sentisift.com>",

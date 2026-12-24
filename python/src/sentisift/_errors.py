@@ -90,3 +90,19 @@ class SentiSiftServiceLoadingError(SentiSiftError):
 
 class SentiSiftServerError(SentiSiftError):
     """Raised on HTTP 5xx (except 503). Unexpected server-side failure."""
+
+
+class SentiSiftNotFoundError(SentiSiftServerError):
+    """Raised on HTTP 404. ``get_results`` names an article your account sent no comments for.
+
+    Versions before 0.2.0 raised ``SentiSiftServerError`` here, and an ``except`` line that names
+    it still catches this one.
+    """
+
+
+class SentiSiftResponseError(SentiSiftError):
+    """Raised when the API answered 200 with a body this version of the SDK cannot read.
+
+    Upgrading the package is the usual fix. ``request_id`` names the call for support, and
+    ``response_body`` holds what arrived.
+    """

@@ -17,10 +17,10 @@ No code required. The assistant calls the tools through MCP and reports back.
 
 | Tool | Description |
 |---|---|
-| `analyze_comments` | Submit a batch of comments plus an article URL, receive bot/spam flags, sentiment labels, commercial-content flags, moderation summary, and (on Pro/Enterprise) Intelligence + interleaved Influence comments. |
+| `analyze_comments` | Send an article's comments and take the results that are ready: the comments that passed moderation, each with its sentiment label, a tally of what was removed, and on Professional and Enterprise the crowd's themes and SentiSift's own disclosed comments. The first call for an article queues the comments and says when to ask again. |
 | `get_balance` | Current comment balance, tier, feature flags, active grants, subscription state, Influence stats. |
 | `get_health` | Whether the SentiSift API is ready or still loading models. |
-| `get_article_results` | Historical scored comments for an article URL (Pro/Enterprise retain full history; Free/Starter return buffer state only). |
+| `get_article_results` | An article's moderated history and its queue. It starts no processing and bills nothing. |
 
 ## Install
 

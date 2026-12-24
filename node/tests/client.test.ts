@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import {
   SentiSift,
@@ -6,49 +8,14 @@ import {
   SentiSiftServiceLoadingError,
   SentiSiftValidationError,
   SDK_VERSION,
-  type BufferedResponse,
-  type ProcessedResponse,
 } from "../src/index.js";
 
-function sampleProcessed(): ProcessedResponse {
-  return {
-    status: "processed",
-    comments: [
-      {
-        text: "Great article",
-        username: "alice",
-        timestamp: "2026-04-18T10:00:00Z",
-        sentiment_label: "Positive",
-        composite_score: 0.82,
-        is_influence: false,
-      },
-    ],
-    moderation: {
-      total_analyzed: 1,
-      total_approved: 1,
-      total_removed: 0,
-      removal_breakdown: {
-        bot_spam: 0,
-        commercial: 0,
-        negative_score: 0,
-        positive_score: 0,
-      },
-    },
-    comments_used: 1,
-    comment_balance: 999,
-  };
-}
-
-function sampleBuffered(): BufferedResponse {
-  return {
-    status: "buffered",
-    article_url: "https://example.com/article/1",
-    buffered_count: 5,
-    threshold: 20,
-    comments_used: 0,
-    comment_balance: 1000,
-  };
-}
+/** The answers the contract allows (contract/samples.json), never one written by hand. */
+const SAMPLES = JSON.parse(
+  readFileSync(fileURLToPath(new URL("../../contract/samples.json", import.meta.url)), "utf-8"),
+);
+const sampleProcessed = () => SAMPLES.fullest;
+const sampleBuffered = () => ({ ...SAMPLES.smallest, buffered_count: 5 });
 
 function jsonResponse(status: number, body: unknown, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -118,10 +85,8 @@ describe("analyze", () => {
       articleUrl: "https://example.com/a",
       comments: [{ text: "Hi", author: "alice", time: "2026-04-18T10:00:00" }],
     });
-    expect(result.status).toBe("processed");
-    if (result.status === "processed") {
-      expect(result.comments[0].sentiment_label).toBe("Positive");
-    }
+    expect(result.delivered).toBe(true);
+    expect(result.comments[0].sentiment_label).toBe("Saccharine");
   });
 
   it("returns a buffered response", async () => {
@@ -133,10 +98,8 @@ describe("analyze", () => {
       articleUrl: "https://example.com/a",
       comments: [{ text: "Hi", author: "alice", time: "2026-04-18T10:00:00" }],
     });
-    expect(result.status).toBe("buffered");
-    if (result.status === "buffered") {
-      expect(result.buffered_count).toBe(5);
-    }
+    expect(result.delivered).toBe(false);
+    expect(result.buffered_count).toBe(5);
   });
 
   it("sends expected headers and body", async () => {
@@ -153,9 +116,8 @@ describe("analyze", () => {
     expect(headers["X-API-Key"]).toBe("sk_test");
     expect(headers["User-Agent"]).toContain(`sentisift-node/${SDK_VERSION}`);
     const body = JSON.parse(calls[0].init.body as string);
-    expect(body.metadata.article_url).toBe("https://example.com/a");
-    expect(body.metadata.article_text).toBe("Article body");
-    expect(body.metadata.title).toBe("My Article");
+    // The API reads the article itself, so the article's own words are accepted and not sent.
+    expect(body.metadata).toEqual({ article_url: "https://example.com/a" });
   });
 
   it("surfaces validation error with docs_url", async () => {
@@ -219,7 +181,7 @@ describe("retry behavior", () => {
     // Drain sleep timers.
     await vi.runAllTimersAsync();
     const result = await promise;
-    expect(result.status).toBe("buffered");
+    expect(result.buffered_count).toBe(5);
     expect(calls).toHaveLength(2);
     vi.useRealTimers();
   });
@@ -283,7 +245,7 @@ describe("other endpoints", () => {
     const { impl, calls } = mockFetchSpy([jsonResponse(200, sampleProcessed())]);
     const client = new SentiSift({ apiKey: "sk_test", fetch: impl });
     const result = await client.getResults({ articleUrl: "https://example.com/a" });
-    expect(result.status).toBe("processed");
+    expect(result.delivered).toBe(true);
     expect(calls[0].url).toContain(
       encodeURIComponent("https://example.com/a"),
     );

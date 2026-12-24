@@ -1,7 +1,8 @@
 """Unit tests for the SentiSift client. Uses respx to mock httpx."""
 from __future__ import annotations
 
-import os
+import json
+from pathlib import Path
 from typing import Any, Dict
 
 import httpx
@@ -22,44 +23,20 @@ from sentisift import (
 BASE_URL = "https://api.sentisift.com"
 
 
+CONTRACT = Path(__file__).resolve().parents[2] / "contract" / "samples.json"
+
+
+def _sample(name: str) -> Dict[str, Any]:
+    """An answer the contract allows (contract/samples.json), never one written by hand."""
+    return json.loads(CONTRACT.read_text(encoding="utf-8"))[name]  # type: ignore[no-any-return]
+
+
 def _sample_processed_body() -> Dict[str, Any]:
-    return {
-        "status": "processed",
-        "comments": [
-            {
-                "text": "Great article",
-                "username": "alice",
-                "timestamp": "2026-04-18T10:00:00Z",
-                "sentiment_label": "Positive",
-                "composite_score": 0.82,
-                "is_influence": False,
-            }
-        ],
-        "moderation": {
-            "total_analyzed": 1,
-            "total_approved": 1,
-            "total_removed": 0,
-            "removal_breakdown": {
-                "bot_spam": 0,
-                "commercial": 0,
-                "negative_score": 0,
-                "positive_score": 0,
-            },
-        },
-        "comments_used": 1,
-        "comment_balance": 999,
-    }
+    return _sample("fullest")
 
 
 def _sample_buffered_body() -> Dict[str, Any]:
-    return {
-        "status": "buffered",
-        "article_url": "https://example.com/article/1",
-        "buffered_count": 5,
-        "threshold": 20,
-        "comments_used": 0,
-        "comment_balance": 1000,
-    }
+    return {**_sample("smallest"), "buffered_count": 5}
 
 
 # -----------------------------------------------------------------------
@@ -95,8 +72,8 @@ def test_analyze_returns_processed_response(client: SentiSift) -> None:
         comments=[{"text": "Great", "author": "alice", "time": "2026-04-18T10:00:00"}],
     )
     assert isinstance(result, ProcessedResponse)
-    assert result.status == "processed"
-    assert result.comments[0].sentiment_label == "Positive"
+    assert result.delivered
+    assert result.comments[0].sentiment_label == "Saccharine"
 
 
 @respx.mock
@@ -117,21 +94,19 @@ def test_analyze_sends_expected_headers_and_body(client: SentiSift) -> None:
     route = respx.post(f"{BASE_URL}/api/v1/analyze").mock(
         return_value=httpx.Response(200, json=_sample_buffered_body())
     )
-    client.analyze(
-        article_url="https://example.com/article",
-        comments=[{"text": "Hi", "author": "alice", "time": "2026-04-18T10:00:00"}],
-        article_text="Article body",
-        title="My Article",
-    )
+    with pytest.warns(DeprecationWarning, match="article_text, title: accepted and not sent"):
+        client.analyze(
+            article_url="https://example.com/article",
+            comments=[{"text": "Hi", "author": "alice", "time": "2026-04-18T10:00:00"}],
+            article_text="Article body",
+            title="My Article",
+        )
     assert route.called
     request = route.calls.last.request
     assert request.headers["X-API-Key"] == "sk_sentisift_test_fixture"
     assert "sentisift-python/" in request.headers["User-Agent"]
-    import json as _json
-    body = _json.loads(request.content)
-    assert body["metadata"]["article_url"] == "https://example.com/article"
-    assert body["metadata"]["article_text"] == "Article body"
-    assert body["metadata"]["title"] == "My Article"
+    body = json.loads(request.content)
+    assert body["metadata"] == {"article_url": "https://example.com/article"}
 
 
 # -----------------------------------------------------------------------

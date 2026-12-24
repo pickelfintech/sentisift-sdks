@@ -7,9 +7,9 @@ Prerequisites:
 Run:
     python quickstart.py
 
-Sends three comments for a fake article and prints the result. Shows the
-two response shapes (`buffered` while collecting, `processed` once the
-batch crosses the per-article threshold) and a balance check.
+Sends three comments for an example article and prints the answer. The first
+answer for an article says how many comments wait and for how long. Run it again
+after that, and the answer carries them.
 """
 from sentisift import SentiSift
 
@@ -19,8 +19,6 @@ def main() -> None:
 
     result = client.analyze(
         article_url="https://example.com/article/quickstart",
-        article_text="The article body. Send this on the FIRST batch only.",
-        title="Quickstart Article",
         comments=[
             {"text": "Great points, well argued.", "author": "alice", "time": "2026-04-18T10:00:00", "likes": 12},
             {"text": "I disagree, here's why...", "author": "bob", "time": "2026-04-18T10:05:00", "likes": 3, "dislikes": 1},
@@ -28,18 +26,16 @@ def main() -> None:
         ],
     )
 
-    if result.status == "buffered":
-        print(f"Buffered: {result.buffered_count}/{result.threshold} comments not yet analyzed.")
-        print("Send more batches for this article and the buffer will eventually flip to 'processed'.")
-    else:
-        print(f"Processed {len(result.comments)} comments:\n")
+    if result.delivered:
+        print(f"A processing window delivered {len(result.comments)} comments:\n")
         for c in result.comments:
-            tag = " [SentiSift]" if c.is_influence else ""
-            print(f"  [{c.sentiment_label:<10}] {c.text}{tag}")
+            print(f"  [{c.sentiment_label:<10}] {c.text}")
         print(f"\nModeration: {result.moderation.total_approved} approved, {result.moderation.total_removed} removed.")
-        print(f"Balance after this call: {result.comment_balance} comments remaining.")
-
-    print(f"\nLifetime balance: {client.get_usage().comment_balance} comments.")
+    if result.buffered_count:
+        print(f"{result.buffered_count} comments wait. Run this again in {result.seconds_until_next_processing} seconds.")
+    if result.message:
+        print(result.message)
+    print(f"Balance after this call: {result.comment_balance} comments remaining.")
 
 
 if __name__ == "__main__":

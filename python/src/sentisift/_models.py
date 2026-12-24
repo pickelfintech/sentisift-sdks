@@ -1,25 +1,40 @@
 """Pydantic models for SentiSift API request and response shapes.
 
-Field names mirror the OpenAPI schema at
-https://sentisift.com/openapi.json. Models use ``extra="allow"`` so that
-new fields added by the API do not break older SDK versions (forward
-compatibility).
+The API's contract is https://sentisift.com/openapi.json, and ``contract/openapi.json``
+in this repository is a copy of it. ``python/tests/test_contract.py`` holds every
+model an analyze or results answer uses to that copy, field for field. Models use
+``extra="allow"``, so a field the API adds never breaks an installed version.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Literal, Optional, Union
+import warnings
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
+
+#: The stamp of the answer shapes these models read (``info["x-answer-shape"]`` of the contract).
+CONTRACT_SHAPE = "91c6f29a5dc400d4"
+
+
+def _deprecated(old: str, new: str, level: int = 3) -> None:
+    """One DeprecationWarning at the caller's own line: ``level`` frames up from here."""
+    warnings.warn(f"{old} is deprecated since sentisift 0.2.0. {new}", DeprecationWarning, stacklevel=level)
 
 
 class _SentiSiftModel(BaseModel):
     """Base model allowing extra fields for forward compatibility."""
 
-    model_config = ConfigDict(extra="allow", populate_by_name=True)
+    model_config = ConfigDict(extra="allow", populate_by_name=True, protected_namespaces=())
 
 
 class Comment(_SentiSiftModel):
-    """Input comment structure passed to ``analyze``."""
+    """Input comment structure passed to ``analyze``.
+
+    You may send an article's full comment stream on every request. A comment
+    SentiSift already holds costs nothing: its ``likes``, ``dislikes`` and reply
+    fields are refreshed, and it is neither moderated nor billed again. Current
+    votes keep the crowd's mood accurate.
+    """
 
     text: str
     author: str
@@ -27,31 +42,29 @@ class Comment(_SentiSiftModel):
     likes: Optional[int] = None
     dislikes: Optional[int] = None
     is_reply: Optional[bool] = None
+    reply_to: Optional[str] = None
 
 
 class ArticleMetadata(_SentiSiftModel):
-    """Input article metadata for ``analyze``."""
+    """Input article metadata for ``analyze``: the article's address and nothing else."""
 
     article_url: str
-    article_text: Optional[str] = None
-    title: Optional[str] = None
-    tone: Optional[str] = None
-    source: Optional[str] = None
-    category: Optional[str] = None
 
 
 class ProcessedComment(_SentiSiftModel):
-    """A single comment in a processed analyze response."""
+    """One comment of an answer: a reader's, or one SentiSift's disclosed persona wrote."""
 
     text: str
     username: str
     timestamp: str
     sentiment_label: str
     composite_score: float
+    is_influence: bool
     sentiment_confidence: Optional[float] = None
     sentiment_polarity: Optional[float] = None
     language: Optional[str] = None
-    is_influence: bool = False
+    author_disclosure: Optional[str] = None
+    persona_display_name: Optional[str] = None
 
 
 class RemovalBreakdown(_SentiSiftModel):
@@ -61,16 +74,28 @@ class RemovalBreakdown(_SentiSiftModel):
     positive_score: int = 0
 
 
+class ModerationAdvanced(_SentiSiftModel):
+    """The three settings of the Advanced level."""
+
+    block_bots: bool
+    block_commercial: bool
+    toxicity_level: str
+
+
 class Moderation(_SentiSiftModel):
+    """The moderation level an answer was made at, and what it removed."""
+
+    mode: str
     total_analyzed: int
     total_approved: int
     total_removed: int
     removal_breakdown: RemovalBreakdown
+    advanced: Optional[ModerationAdvanced] = None
 
 
 class SentimentBalance(_SentiSiftModel):
-    positive_mass: float
-    negative_mass: float
+    positive_mass: Optional[float] = None
+    negative_mass: Optional[float] = None
 
 
 class Intelligence(_SentiSiftModel):
@@ -81,51 +106,117 @@ class Intelligence(_SentiSiftModel):
     omega_interpretation: Optional[str] = None
     accumulated_comments: Optional[int] = None
     sentiment_balance: Optional[SentimentBalance] = None
+    sentiment_distribution: Optional[Dict[str, int]] = None
 
 
-class BufferedResponse(_SentiSiftModel):
-    """Returned when the per-article buffer has not yet reached the processing
-    threshold. No comments are billed. Your data is safe in the buffer and
-    will be processed when the threshold is crossed (by a later batch or
-    by our background inactivity worker).
+class VoteUpdates(_SentiSiftModel):
+    """How many comments you sent before had their votes refreshed by this call."""
+
+    buffer_rows_updated: int = 0
+    accumulated_rows_updated: int = 0
+    buffer_votes_unchanged: int = 0
+    accumulated_votes_unchanged: int = 0
+
+
+class AnalyzeResponse(_SentiSiftModel):
+    """The one shape ``analyze`` and ``get_results`` answer.
+
+    A call queues its comments and answers at once, so the first answer for an
+    article has an empty ``comments`` and a ``buffered_count``. The call after the
+    next processing window carries that window's comments, once. ``delivered``
+    tells the two apart, and ``seconds_until_next_processing`` says when to call
+    again.
+
+    SentiSift's own comments (Professional and Enterprise) come in
+    ``influence_comments``: merge them into ``comments`` by ``timestamp``, each
+    under its ``persona_display_name`` unchanged.
     """
 
-    status: Literal["buffered"]
+    request_id: str
     article_url: str
-    buffered_count: int
-    threshold: int
-    comments_used: int = 0
-    comment_balance: int
-    processing_time_ms: Optional[int] = None
-    message: Optional[str] = None
-    request_id: Optional[str] = None
-
-
-class ProcessedResponse(_SentiSiftModel):
-    """Returned when the buffer crosses the threshold and all accumulated
-    comments for the article have been analyzed. The ``comments`` array is
-    your moderated, ready-to-display set; on paid tiers it may include
-    interleaved Influence comments flagged with ``is_influence=True``.
-    """
-
-    status: Literal["processed"]
+    submitted: int
+    net_new: int
     comments: List[ProcessedComment]
+    influence_comments: List[ProcessedComment]
     moderation: Moderation
+    vote_updates: VoteUpdates
+    buffered_count: int
+    next_processing_at: str
+    seconds_until_next_processing: int
+    processing_interval_seconds: int
     comments_used: int
     comment_balance: int
+    processing_time_ms: int
+    message: str
+    intelligence: Optional[Intelligence] = None
     model: Optional[str] = None
     model_version: Optional[str] = None
-    processing_time_ms: Optional[int] = None
-    intelligence: Optional[Intelligence] = None
+    comments_used_from_balance: Optional[int] = None
+    comments_used_from_overage: Optional[int] = None
+    overage_total_this_cycle: Optional[int] = None
+    summary: Optional[Dict[str, Any]] = None
     influence_pending: Optional[bool] = None
-    total_comments: Optional[int] = None
-    approved_comments: Optional[int] = None
-    sentiment_distribution: Optional[Dict[str, int]] = None
-    languages: Optional[Dict[str, int]] = None
-    request_id: Optional[str] = None
+    reason: Optional[str] = None
+
+    @property
+    def delivered(self) -> bool:
+        """True when this answer carries a window's result or an article's history."""
+        return bool(
+            self.comments
+            or self.influence_comments
+            or self.intelligence
+            or self.moderation.total_analyzed > 0
+        )
+
+    # What code written for 0.1.x reads. Each answers as it did and says what to read now.
+    @property
+    def status(self) -> str:
+        """Deprecated: ``"processed"`` where ``delivered``, else ``"buffered"``."""
+        _deprecated("result.status", "The API sends no status. Read result.delivered.")
+        return "processed" if self.delivered else "buffered"
+
+    @property
+    def threshold(self) -> None:
+        """Deprecated: always ``None``. Comments are processed by the clock, never by a count."""
+        _deprecated("result.threshold", "Read result.seconds_until_next_processing.")
+
+    def _from_summary(self, name: str) -> Any:
+        _deprecated(f"result.{name}", f"Read result.summary[{name!r}].", level=4)
+        return (self.summary or {}).get(name)
+
+    @property
+    def total_comments(self) -> Optional[int]:
+        """Deprecated: ``summary["total_comments"]``."""
+        return self._from_summary("total_comments")  # type: ignore[no-any-return]
+
+    @property
+    def approved_comments(self) -> Optional[int]:
+        """Deprecated: ``summary["approved_comments"]``."""
+        return self._from_summary("approved_comments")  # type: ignore[no-any-return]
+
+    @property
+    def sentiment_distribution(self) -> Optional[Dict[str, int]]:
+        """Deprecated: ``summary["sentiment_distribution"]``."""
+        return self._from_summary("sentiment_distribution")  # type: ignore[no-any-return]
+
+    @property
+    def languages(self) -> Optional[Dict[str, int]]:
+        """Deprecated: ``summary["languages"]``."""
+        return self._from_summary("languages")  # type: ignore[no-any-return]
 
 
-AnalyzeResponse = Union[BufferedResponse, ProcessedResponse]
+class BufferedResponse(AnalyzeResponse):
+    """Deprecated: an ``AnalyzeResponse`` whose ``delivered`` is false. Kept for ``isinstance``."""
+
+
+class ProcessedResponse(AnalyzeResponse):
+    """Deprecated: an ``AnalyzeResponse`` whose ``delivered`` is true. Kept for ``isinstance``."""
+
+
+def read_answer(data: Dict[str, Any]) -> AnalyzeResponse:
+    """The answer as the class 0.1.x code asks for by ``isinstance``."""
+    answer = AnalyzeResponse.model_validate(data)
+    return (ProcessedResponse if answer.delivered else BufferedResponse).model_validate(data)
 
 
 class CommentGrant(_SentiSiftModel):
@@ -257,9 +348,11 @@ __all__ = [
     "Comment",
     "ProcessedComment",
     "RemovalBreakdown",
+    "ModerationAdvanced",
     "Moderation",
     "SentimentBalance",
     "Intelligence",
+    "VoteUpdates",
     "BufferedResponse",
     "ProcessedResponse",
     "AnalyzeResponse",

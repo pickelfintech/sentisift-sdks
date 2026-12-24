@@ -86,3 +86,15 @@ export class SentiSiftServerError extends SentiSiftError {
     this.name = "SentiSiftServerError";
   }
 }
+
+/**
+ * HTTP 404. `getResults` names an article your account sent no comments for.
+ * Versions before 0.2.0 threw `SentiSiftServerError` here, and a check for that
+ * class still catches this one.
+ */
+export class SentiSiftNotFoundError extends SentiSiftServerError {
+  constructor(message: string, options: SentiSiftErrorOptions = {}) {
+    super(message, options);
+    this.name = "SentiSiftNotFoundError";
+  }
+}

@@ -10,10 +10,9 @@ node examples/quickstart.mjs
 
 | File | What it demonstrates |
 |---|---|
-| `quickstart.mjs` | The minimal happy path: send three comments, print the result, print balance. |
+| `quickstart.mjs` | Send three comments, print what waits or what arrived, print the balance. |
 | `error_handling.mjs` | All the typed exceptions in one place. Shows how to read `docsUrl` and `requestId` for self-service debugging. |
 | `wait_for_ready.mjs` | Poll `/health` and use `waitUntilReady()` to gate on cold-start model loading after a deploy. |
-| `express_middleware.mjs` | Drop-in Express middleware that calls `/analyze` after a comment is saved and returns the moderated batch to the client. |
 
 For more deployment patterns (FastAPI, Flask, WordPress, Cloudflare Worker), see the **Integration Recipes** section of [api-docs.html](https://sentisift.com/api-docs.html).
 

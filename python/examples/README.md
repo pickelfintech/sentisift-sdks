@@ -10,10 +10,8 @@ python examples/quickstart.py
 
 | File | What it demonstrates |
 |---|---|
-| `quickstart.py` | The minimal happy path: send three comments, print the result, print balance. |
-| `analyze_with_intelligence.py` | Send enough comments to cross the processing threshold. Read Intelligence (themes, Omega Ratio) on Professional/Enterprise. Render Influence comments separately from organic ones. |
+| `quickstart.py` | Send three comments, print what waits or what arrived, print the balance. |
 | `error_handling.py` | All the typed exceptions in one place. Shows how to read `docs_url` and `request_id` for self-service debugging. |
 | `wait_for_ready.py` | Poll `/health` and use `wait_until_ready()` to gate on cold-start model loading after a deploy. |
-| `batched_ingestion.py` | A long-running worker that pulls comments from a queue and submits them in batches per article. Honors retry-after on 429. |
 
 For real-world deployment patterns (FastAPI middleware, Flask hook, Django signal), see the **Integration Recipes** section of [api-docs.html](https://sentisift.com/api-docs.html).

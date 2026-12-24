@@ -15,11 +15,10 @@ Quick start:
             {"text": "Great article!", "author": "reader1", "time": "2026-03-28T10:00:00"},
         ],
     )
-    if result.status == "buffered":
-        print(f"Buffered {result.buffered_count} comments")
-    elif result.status == "processed":
-        for comment in result.comments:
-            print(comment.sentiment_label, comment.text)
+    for comment in result.comments:
+        print(comment.sentiment_label, comment.text)
+    if result.buffered_count:
+        print(f"{result.buffered_count} wait. Call again in {result.seconds_until_next_processing} seconds.")
 
 Full documentation: https://sentisift.com/api-docs.html
 """
@@ -27,14 +26,18 @@ from sentisift._client import SentiSift
 from sentisift._errors import (
     SentiSiftError,
     SentiSiftAuthError,
+    SentiSiftNotFoundError,
     SentiSiftRateLimitError,
+    SentiSiftResponseError,
     SentiSiftServiceLoadingError,
     SentiSiftServerError,
     SentiSiftValidationError,
 )
 from sentisift._models import (
+    CONTRACT_SHAPE,
     AnalyzeResponse,
     BufferedResponse,
+    Comment,
     CommentGrant,
     HealthResponse,
     InfluenceStats,
@@ -45,24 +48,30 @@ from sentisift._models import (
     Progress,
     Subscription,
     UsageResponse,
+    VoteUpdates,
 )
 from sentisift._version import __version__
 
 __all__ = [
+    "CONTRACT_SHAPE",
     "SentiSift",
     "SentiSiftError",
     "SentiSiftAuthError",
+    "SentiSiftNotFoundError",
     "SentiSiftRateLimitError",
+    "SentiSiftResponseError",
     "SentiSiftServiceLoadingError",
     "SentiSiftServerError",
     "SentiSiftValidationError",
     "AnalyzeResponse",
     "BufferedResponse",
     "ProcessedResponse",
+    "Comment",
     "ProcessedComment",
     "Moderation",
     "Intelligence",
     "UsageResponse",
+    "VoteUpdates",
     "CommentGrant",
     "Subscription",
     "InfluenceStats",

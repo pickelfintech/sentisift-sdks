@@ -20,7 +20,8 @@ sys.path.insert(0, str(HERE))
 
 import check_released  # noqa: E402
 
-_WHOLE_MAJOR = re.compile(r"<\d+(\.0)*")
+#: Where a package's next breaking release stands: its next major, and before 1.0.0 its next minor.
+_NEXT_BREAKING = re.compile(r"<\d+(\.0)*|<0\.\d+(\.0)*")
 
 
 def _project(rel):
@@ -28,7 +29,7 @@ def _project(rel):
 
 
 def python_bound_faults(requirements):
-    """The words for every runtime requirement with no upper bound below a whole major."""
+    """The words for every runtime requirement with no upper bound below its next breaking release."""
     faults = []
     for requirement in requirements:
         key = check_released.requirement_key(requirement)
@@ -38,8 +39,8 @@ def python_bound_faults(requirements):
         uppers = [s for s in specs if s.startswith("<") and not s.startswith("<=")]
         if not uppers:
             faults.append(f"{name} names no upper bound, so a breaking major can reach a fresh install")
-        elif not _WHOLE_MAJOR.fullmatch(uppers[0]):
-            faults.append(f"{name}'s bound {uppers[0]} is not below a whole major")
+        elif not _NEXT_BREAKING.fullmatch(uppers[0]):
+            faults.append(f"{name}'s bound {uppers[0]} is not below a whole major, or a minor of 0.x")
     return faults
 
 
@@ -70,17 +71,20 @@ def test_the_node_package_pulls_nothing_unbounded():
         assert npm_range_is_bounded(spec), f"{name}@{spec} lets a breaking major reach a fresh install"
 
 
-def test_the_mcp_server_takes_only_a_bounded_sdk():
-    """0.1.4 is the first SDK whose own dependencies stop below their next major."""
+def test_the_mcp_server_takes_the_sdk_of_this_tree_and_none_past_its_next_minor():
+    """sentisift-mcp 0.1.4 asked sentisift<1, and 0.x breaks at a minor, so its pin stops there since 0.2.0."""
     keys = dict(check_released.requirement_key(r) for r in _project("mcp/pyproject.toml")["dependencies"])
-    assert ">=0.1.4" in keys["sentisift"]
+    major, minor, _patch = _project("python/pyproject.toml")["version"].split(".")
+    assert major == "0", "from 1.0.0 the pin stops at the next major"
+    assert keys["sentisift"] == (f"<0.{int(minor) + 1}", f">=0.{minor}.0")
 
 
 def test_a_check_finds_an_unbounded_requirement():
     assert python_bound_faults(["httpx>=0.25", "pydantic>=2.0,<3", "x>=1,<1.5"]) == [
         "httpx names no upper bound, so a breaking major can reach a fresh install",
-        "x's bound <1.5 is not below a whole major",
+        "x's bound <1.5 is not below a whole major, or a minor of 0.x",
     ]
+    assert python_bound_faults(["sentisift>=0.2.0,<0.3"]) == []
 
 
 @pytest.mark.parametrize("spec, bounded", [
@@ -98,6 +102,16 @@ def test_every_python_file_names_the_same_version(folder, module):
     code = (REPO / folder / "src" / module / "_version.py").read_text(encoding="utf-8")
     assert f'__version__ = "{version}"' in code
     assert f"## [{version}]" in (REPO / folder / "CHANGELOG.md").read_text(encoding="utf-8")
+
+
+def test_every_node_file_names_the_same_version():
+    """@sentisift/client 0.1.4 told the API it was 0.1.3: version.ts and the lock file had been left behind."""
+    node = REPO / "node"
+    version = json.loads((node / "package.json").read_text(encoding="utf-8"))["version"]
+    lock = json.loads((node / "package-lock.json").read_text(encoding="utf-8"))
+    assert (lock["version"], lock["packages"][""]["version"]) == (version, version)
+    assert f'SDK_VERSION = "{version}"' in (node / "src" / "version.ts").read_text(encoding="utf-8")
+    assert f"## [{version}]" in (node / "CHANGELOG.md").read_text(encoding="utf-8")
 
 
 def _pkg(name):

@@ -11,25 +11,28 @@ import logging
 import os
 import platform
 import time
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Union
+import warnings
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, TypeVar, Union
 
 import httpx
+from pydantic import ValidationError
 
 from sentisift._errors import (
     SentiSiftAuthError,
     SentiSiftError,
+    SentiSiftNotFoundError,
     SentiSiftRateLimitError,
+    SentiSiftResponseError,
     SentiSiftServerError,
     SentiSiftServiceLoadingError,
     SentiSiftValidationError,
 )
 from sentisift._models import (
     AnalyzeResponse,
-    BufferedResponse,
     Comment,
     HealthResponse,
-    ProcessedResponse,
     UsageResponse,
+    read_answer,
 )
 from sentisift._version import __version__
 
@@ -45,6 +48,8 @@ DEFAULT_USER_AGENT = f"sentisift-python/{__version__} python/{platform.python_ve
 # keeps the SDK quiet for customers who don't configure logging.
 logger = logging.getLogger("sentisift")
 
+_Answer = TypeVar("_Answer")
+
 
 class SentiSift:
     """Synchronous client for the SentiSift API.
@@ -52,7 +57,8 @@ class SentiSift:
     Args:
         api_key: Your API key. If omitted, read from the ``SENTISIFT_API_KEY``
             environment variable. Get one at https://sentisift.com/pricing.html.
-        base_url: Override the API base URL. Defaults to the production endpoint.
+        base_url: Override the API base URL. If omitted, read from the
+            ``SENTISIFT_BASE_URL`` environment variable, else the production endpoint.
         timeout: Per-request timeout in seconds. Defaults to 30.
         max_retries: Retries on 429 and 503 responses. Defaults to 3. Set to 0
             to disable retries entirely.
@@ -68,15 +74,15 @@ class SentiSift:
         ...         {"text": "Great piece!", "author": "alice", "time": "2026-04-18T10:00:00"},
         ...     ],
         ... )
-        >>> result.status
-        'buffered'
+        >>> result.delivered, result.buffered_count
+        (False, 1)
     """
 
     def __init__(
         self,
         api_key: Optional[str] = None,
         *,
-        base_url: str = DEFAULT_BASE_URL,
+        base_url: Optional[str] = None,
         timeout: float = DEFAULT_TIMEOUT,
         max_retries: int = DEFAULT_MAX_RETRIES,
         user_agent: Optional[str] = None,
@@ -91,7 +97,7 @@ class SentiSift:
                 docs_url="https://sentisift.com/api-docs.html#authentication",
             )
         self._api_key = resolved_key
-        self._base_url = base_url.rstrip("/")
+        self._base_url = (base_url or os.environ.get("SENTISIFT_BASE_URL") or DEFAULT_BASE_URL).rstrip("/")
         self._timeout = timeout
         self._max_retries = max(0, max_retries)
         self._user_agent = user_agent or DEFAULT_USER_AGENT
@@ -123,29 +129,24 @@ class SentiSift:
         source: Optional[str] = None,
         category: Optional[str] = None,
     ) -> AnalyzeResponse:
-        """Submit a batch of comments for analysis.
+        """Send a batch of comments and take whatever is ready for the article.
 
-        Comments are buffered per article until the processing threshold is
-        reached, then all accumulated comments are analyzed together. You are
-        billed only when processing occurs.
-
-        Send ``article_text`` on the first batch per article (cached and
-        used for contextual analysis); skip it on later batches.
+        SentiSift queues the new comments and answers at once, so the first answer
+        for an article has an empty ``comments`` and a ``buffered_count``. The call
+        after the next processing window carries that window's comments, once, so
+        store them. You are billed for the comments a window processed, and
+        sending a comment again with new votes is free.
 
         Args:
-            article_url: Full URL of the article. Used to group comments.
+            article_url: Full URL of the article. SentiSift reads the article there.
             comments: Iterable of ``Comment`` instances or equivalent dicts.
                 Each needs ``text``, ``author``, and ``time``.
-            article_text: Full article body. Recommended on the first batch.
-            title: Article title (stored in article profile).
-            tone: Brand voice for Influence comments (e.g. "professional").
-            source: Publication or site name.
-            category: Article category (e.g. "news", "opinion").
+            article_text, title, tone, source, category: Deprecated since 0.2.0.
+                Accepted and never sent, since the API reads the article itself.
 
         Returns:
-            ``BufferedResponse`` if the buffer has not reached the threshold,
-            or ``ProcessedResponse`` with analysis results. Check ``.status``
-            to distinguish.
+            ``AnalyzeResponse``. Its ``delivered`` is true where a window's result
+            arrived, and ``seconds_until_next_processing`` says when to call again.
 
         Raises:
             SentiSiftValidationError: Payload failed server validation (HTTP 400).
@@ -153,19 +154,26 @@ class SentiSift:
             SentiSiftRateLimitError: Rate limit exceeded after retries (HTTP 429).
             SentiSiftServiceLoadingError: Models still loading after retries (HTTP 503).
             SentiSiftServerError: Server-side failure (HTTP 5xx).
+            SentiSiftResponseError: The answer is not one this version reads.
         """
-        metadata: Dict[str, Any] = {"article_url": article_url}
-        if article_text is not None:
-            metadata["article_text"] = article_text
-        if title is not None:
-            metadata["title"] = title
-        if tone is not None:
-            metadata["tone"] = tone
-        if source is not None:
-            metadata["source"] = source
-        if category is not None:
-            metadata["category"] = category
-
+        ignored = [
+            name
+            for name, value in (
+                ("article_text", article_text),
+                ("title", title),
+                ("tone", tone),
+                ("source", source),
+                ("category", category),
+            )
+            if value is not None
+        ]
+        if ignored:
+            warnings.warn(
+                f"{', '.join(ignored)}: accepted and not sent since sentisift 0.2.0. SentiSift reads the "
+                "article from article_url itself.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
         serialized_comments: List[Dict[str, Any]] = []
         for c in comments:
             if isinstance(c, Comment):
@@ -173,11 +181,57 @@ class SentiSift:
             else:
                 serialized_comments.append(dict(c))
 
-        body = {"metadata": metadata, "comments": serialized_comments}
-        data = self._request("POST", "/api/v1/analyze", json_body=body)
-        if data.get("status") == "buffered":
-            return BufferedResponse.model_validate(data)
-        return ProcessedResponse.model_validate(data)
+        body = {"metadata": {"article_url": article_url}, "comments": serialized_comments}
+        return _read(read_answer, self._request("POST", "/api/v1/analyze", json_body=body))
+
+    def wait_for_results(
+        self,
+        *,
+        article_url: str,
+        comments: Iterable[Union[Comment, Mapping[str, Any]]],
+        max_wait_seconds: float = 3600.0,
+        min_sleep_seconds: float = 1.0,
+        max_sleep_seconds: float = 300.0,
+    ) -> AnalyzeResponse:
+        """Send a batch and wait until a processing window delivers it.
+
+        Calls ``analyze``, sleeps ``seconds_until_next_processing`` and calls again
+        with the same comments, which are free to send again. It blocks the thread,
+        so it suits scripts. A web application calls ``analyze`` on its own clock.
+
+        Args:
+            article_url, comments: As in ``analyze``.
+            max_wait_seconds: The most this method blocks. Default one hour.
+            min_sleep_seconds: The least it sleeps between two calls.
+            max_sleep_seconds: The most it sleeps between two calls.
+
+        Returns:
+            The first ``AnalyzeResponse`` whose ``delivered`` is true.
+
+        Raises:
+            TimeoutError: No window delivered within ``max_wait_seconds``.
+            SentiSiftError: The answer's ``message`` says the queue cannot be
+                processed (a balance under the queue), so waiting changes nothing.
+        """
+        deadline = time.monotonic() + max_wait_seconds
+        batch = list(comments)
+        while True:
+            result = self.analyze(article_url=article_url, comments=batch)
+            if result.delivered:
+                return result
+            if result.message:
+                raise SentiSiftError(result.message, request_id=result.request_id)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(
+                    f"No processing window delivered within {max_wait_seconds:g} seconds: "
+                    f"{result.buffered_count} comments wait, and the next window is in "
+                    f"{result.seconds_until_next_processing} seconds."
+                )
+            hinted = float(result.seconds_until_next_processing)
+            sleep_for = min(max(min_sleep_seconds, min(max_sleep_seconds, hinted)), remaining)
+            logger.debug("sentisift: %d comments wait, sleeping %.1fs", result.buffered_count, sleep_for)
+            time.sleep(sleep_for)
 
     # ------------------------------------------------------------------
     # Supporting endpoints
@@ -188,30 +242,27 @@ class SentiSift:
         Returns:
             ``UsageResponse`` with all account fields.
         """
-        data = self._request("GET", "/api/v1/usage")
-        return UsageResponse.model_validate(data)
+        return _read(UsageResponse.model_validate, self._request("GET", "/api/v1/usage"))
 
     def get_results(self, *, article_url: str) -> AnalyzeResponse:
-        """Retrieve already-processed results for an article URL.
-
-        Does not trigger new processing. On Free and Starter tiers this
-        returns the buffered state only; on Professional and Enterprise
-        it returns the accumulated analyzed comments for the article.
+        """Read an article's moderated history and its queue. It sends and bills nothing.
 
         Args:
             article_url: Full URL of the article.
 
         Returns:
-            ``BufferedResponse`` or ``ProcessedResponse``.
+            ``AnalyzeResponse``: the history in ``comments``, the queue in
+            ``buffered_count``.
+
+        Raises:
+            SentiSiftNotFoundError: Your account sent no comments for that article.
         """
         data = self._request(
             "GET",
             "/api/v1/results",
             params={"article_url": article_url},
         )
-        if data.get("status") == "buffered":
-            return BufferedResponse.model_validate(data)
-        return ProcessedResponse.model_validate(data)
+        return _read(read_answer, data)
 
     def get_health(self) -> HealthResponse:
         """Return service readiness. ``status`` is ``"ready"`` or ``"loading"``.
@@ -240,7 +291,7 @@ class SentiSift:
                 parse_err,
             )
             data = {"status": "unknown"}
-        return HealthResponse.model_validate(data)
+        return _read(HealthResponse.model_validate, data)
 
     def wait_until_ready(self, *, timeout: float = 60.0, poll_interval: float = 2.0) -> None:
         """Block until ``get_health()`` returns ``status="ready"``.
@@ -322,6 +373,24 @@ class SentiSift:
             raise _build_exception(response)
 
 
+def _read(model: Callable[[Any], _Answer], data: Any) -> _Answer:
+    """The answer as its model, or a ``SentiSiftResponseError`` that says what to do."""
+    try:
+        return model(data)
+    except ValidationError as unread:
+        first = unread.errors()[0]
+        held = data if isinstance(data, dict) else {}
+        raise SentiSiftResponseError(
+            f"sentisift {__version__} cannot read this answer of the API: "
+            f"{'.'.join(str(step) for step in first['loc']) or 'the body'}: {first['msg']} "
+            f"({unread.error_count()} in all). Upgrade sentisift: pip install --upgrade sentisift",
+            status_code=200,
+            docs_url="https://sentisift.com/api-docs.html#response-format",
+            request_id=held.get("request_id"),
+            response_body=held,
+        ) from unread
+
+
 def _safe_json(response: httpx.Response) -> Dict[str, Any]:
     try:
         return response.json()  # type: ignore[no-any-return]
@@ -384,6 +453,8 @@ def _build_exception(response: httpx.Response) -> SentiSiftError:
         return SentiSiftValidationError(message, **common)
     if response.status_code == 401:
         return SentiSiftAuthError(message, **common)
+    if response.status_code == 404:
+        return SentiSiftNotFoundError(message, **common)
     if response.status_code == 429:
         return SentiSiftRateLimitError(
             message,

@@ -4,6 +4,27 @@ All notable changes to the `sentisift-mcp` package are documented here.
 
 This project follows [Semantic Versioning](https://semver.org/). Before 1.0.0, minor-version bumps may include breaking changes; patch versions are always backward-compatible.
 
+## [0.2.0] - 2026-12-24
+
+Upgrade from any 0.1.x. From 25 May 2026 `analyze_comments` and `get_article_results` failed on every call, because the Python SDK under them could not read the API's answer.
+
+### Fixed
+
+- Both tools answer again. A tool returns the API's own body, field for field, and a test holds that to a copy of https://sentisift.com/openapi.json with the real SDK behind the tool.
+
+### Changed
+
+- Requires `sentisift>=0.2.0,<0.3`.
+- The tool texts describe the one answer and how to read it: an empty `comments` with a `buffered_count` means "call again after `seconds_until_next_processing` seconds".
+
+### Removed
+
+- `analyze_comments` no longer takes `article_text`, `title` or `tone`. The API reads the article from its URL and ignored all three.
+
+### Upgrading from 0.1.x
+
+Nothing to do. An AI host reads the tool list fresh each session, and `uvx sentisift-mcp` runs the newest version.
+
 ## [0.1.4] - 2026-10-18
 
 ### Changed

@@ -1,0 +1,719 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "SentiSift API",
+    "version": "1.1.0",
+    "summary": "Comment-section moderation and intelligence API.",
+    "description": "SentiSift classifies comments (bot/spam, sentiment, commercial content), reveals what a crowd is actually saying (Intelligence), and on paid tiers generates constructive comments authored by SentiSift's disclosed AI persona (Discussion Enhancement) when a discussion skews negative. Discussion Enhancement rows are clearly labeled: every one carries `is_influence: true`, `author_disclosure: \"ai-sentisift\"`, and a `persona_display_name` field that customers MUST render unchanged. ONE customer endpoint: `POST /api/v1/analyze`. The response always has the same shape: customers read `comments[]` / `influence_comments[]` / `intelligence` / `buffered_count` / `next_processing_at` and render whatever is populated. This spec covers the analyze endpoint, usage/balance tracking, retrieving processed results, readiness probing, plan listing and the onboarding/billing endpoints used by the pricing page.\n\nHuman reference: https://sentisift.com/api-docs.html. Machine-friendly markdown mirror: https://sentisift.com/api-docs.md.",
+    "contact": {
+      "name": "SentiSift Support",
+      "email": "support@sentisift.com",
+      "url": "https://sentisift.com"
+    },
+    "termsOfService": "https://sentisift.com/terms.html",
+    "license": {
+      "name": "Proprietary",
+      "url": "https://sentisift.com/terms.html"
+    },
+    "x-logo": {
+      "url": "https://sentisift.com/sentisift-logo.svg",
+      "altText": "SentiSift"
+    },
+    "x-answer-shape": "91c6f29a5dc400d4"
+  },
+  "servers": [
+    {
+      "url": "https://api.sentisift.com",
+      "description": "Production"
+    }
+  ],
+  "externalDocs": {
+    "description": "Full API documentation (HTML)",
+    "url": "https://sentisift.com/api-docs.html"
+  },
+  "tags": [
+    {
+      "name": "Analyze",
+      "description": "Send comments for moderation and intelligence. The single customer endpoint."
+    },
+    {
+      "name": "Account",
+      "description": "Monitor balance, usage, subscription state and influence stats."
+    },
+    {
+      "name": "Results",
+      "description": "Retrieve already-processed comments for an article."
+    },
+    {
+      "name": "Health",
+      "description": "Service readiness probe."
+    },
+    {
+      "name": "Onboarding",
+      "description": "Signup and paid checkout endpoints. Typically called only by sentisift.com/pricing.html (signup is protected by Cloudflare Turnstile, card checkout requires the Tranzila Hosted Fields SDK and PayPal requires the PayPal JS SDK). Documented for integrators only."
+    }
+  ],
+  "security": [
+    {
+      "ApiKeyAuth": []
+    }
+  ],
+  "paths": {
+    "/api/v1/analyze": {
+      "post": {
+        "tags": ["Analyze"],
+        "summary": "Submit comments for analysis",
+        "description": "POST a batch of comments plus `metadata.article_url`. That URL is the only metadata SentiSift needs: it fetches the article's title + body itself (once per article) and infers its tone, so you never send article text. The response always has the same shape (see `AnalyzeResponse`): `comments[]` carries moderated comments delivered on this call (empty until the next processing window fires), `influence_comments[]` carries AI-persona Discussion Enhancement rows on Professional/Enterprise tiers, `intelligence` carries themes / Omega / sentiment balance when ready, and `buffered_count` + `next_processing_at` tell you what is queued and when the next window runs.",
+        "operationId": "analyzeComments",
+        "security": [{"ApiKeyAuth": []}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/AnalyzeRequest"},
+              "examples": {
+                "minimal": {
+                  "summary": "Minimal request (URL only)",
+                  "value": {
+                    "metadata": {"article_url": "https://example.com/article/1"},
+                    "comments": [
+                      {"text": "Great article!", "author": "reader1", "time": "2026-03-28T10:00:00"}
+                    ]
+                  }
+                },
+                "full": {
+                  "summary": "Batch with votes (metadata is still URL-only)",
+                  "value": {
+                    "metadata": {
+                      "article_url": "https://example.com/news/economy-q1-report"
+                    },
+                    "comments": [
+                      {"text": "Spot on, well researched.", "author": "informed_reader", "time": "2026-03-28T10:15:00", "likes": 24, "dislikes": 2},
+                      {"text": "Check out my website for deals!", "author": "user_29481", "time": "2026-03-28T10:18:00"},
+                      {"text": "Terrible journalism.", "author": "angry_commenter", "time": "2026-03-28T10:20:00"}
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Unified analyze response (always the same shape).",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/AnalyzeResponse"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "429": {"$ref": "#/components/responses/RateLimited"},
+          "500": {"$ref": "#/components/responses/ServerError"},
+          "503": {"$ref": "#/components/responses/ServiceLoading"}
+        }
+      }
+    },
+    "/api/v1/usage": {
+      "get": {
+        "tags": ["Account"],
+        "summary": "Get balance, usage, subscription state",
+        "description": "Returns the current comment balance, lifetime usage counters, all active comment grants (FIFO consumption order), subscription state, and Discussion Enhancement stats if applicable.",
+        "operationId": "getUsage",
+        "security": [{"ApiKeyAuth": []}],
+        "responses": {
+          "200": {
+            "description": "Usage snapshot.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/UsageResponse"}
+              }
+            }
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"}
+        }
+      }
+    },
+    "/api/v1/results": {
+      "get": {
+        "tags": ["Results"],
+        "summary": "Retrieve processed results for an article",
+        "description": "Fetch already-processed, scored and moderated comments for a given article URL. Does not trigger new processing or generate Discussion Enhancement comments. Free and Starter tiers return the queued state only (empty `comments[]` with a current `buffered_count`). Professional and Enterprise tiers return the full scored history accumulated across batches.",
+        "operationId": "getResults",
+        "security": [{"ApiKeyAuth": []}],
+        "parameters": [
+          {
+            "name": "article_url",
+            "in": "query",
+            "required": true,
+            "description": "Full URL of the article. URLs are normalized internally (case-insensitive host, trailing slash ignored).",
+            "schema": {"type": "string", "format": "uri"},
+            "example": "https://example.com/article-123"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The same body POST /api/v1/analyze answers. `comments[]` holds the article's approved history, `influence_comments[]` SentiSift's own rows and `buffered_count` the queue. A read sends and bills nothing, so `submitted`, `net_new`, `comments_used` and every `vote_updates` count are 0.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/AnalyzeResponse"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "429": {"$ref": "#/components/responses/RateLimited"},
+          "500": {"$ref": "#/components/responses/ServerError"}
+        }
+      }
+    },
+    "/api/v1/health": {
+      "get": {
+        "tags": ["Health"],
+        "summary": "Service readiness probe",
+        "description": "Returns `{\"status\": \"ready\"}` with HTTP 200 when models are loaded and requests can be served. During startup returns `{\"status\": \"loading\", ...}` with HTTP 503. Use this for readiness checks. A 503 here is a passing state: models typically take 10-60 seconds to load after a restart.",
+        "operationId": "getHealth",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Service is ready.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/HealthReady"}
+              }
+            }
+          },
+          "503": {
+            "description": "Service is still loading models.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/HealthLoading"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/plans": {
+      "get": {
+        "tags": ["Onboarding"],
+        "summary": "List available subscription plans",
+        "description": "Returns the current subscription plans and top-up options for the pricing page. Public endpoint (no authentication).",
+        "operationId": "listPlans",
+        "security": [],
+        "parameters": [
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "description": "Language code for plan names and descriptions.",
+            "schema": {"type": "string", "enum": ["en", "he"], "default": "en"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Plans and top-up options.",
+            "content": {
+              "application/json": {
+                "schema": {"type": "object", "additionalProperties": true}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/billing/signup": {
+      "post": {
+        "tags": ["Onboarding"],
+        "summary": "Create a free-tier account and API key",
+        "description": "Creates a free-tier account and issues an API key with the free tier's comments (GET /api/v1/plans names the count). No authentication required. Protected by Cloudflare Turnstile: the `turnstile_token` must be collected by a real browser at sentisift.com/pricing.html. AI agents cannot call this endpoint directly. The API key is returned exactly once, so store it immediately.",
+        "operationId": "freeSignup",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/SignupRequest"}
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Account and API key created.",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/SignupResponse"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "403": {
+            "description": "Turnstile verification failed.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}
+          },
+          "409": {
+            "description": "An account with this email already exists.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}
+          }
+        }
+      }
+    },
+    "/api/v1/billing/handshake": {
+      "post": {
+        "tags": ["Onboarding"],
+        "summary": "Start Tranzila card-checkout handshake",
+        "description": "Step 1 of the Tranzila card flow. Body fields: `pack_id` (required), `purchase_type` ('subscription' or 'topup'), `billing_interval` ('monthly' or 'annual', default 'monthly', subscriptions only), `currency` ('USD' or 'ILS'), `promo_code` (optional). Returns a `thtk` token, the charged amount, the currency and the billing_interval. Use the result with the Tranzila Hosted Fields SDK in a browser to collect the card. Then POST the Tranzila transaction response to `/api/v1/billing/complete`. This endpoint needs a browser, because the Hosted Fields SDK runs there.",
+        "operationId": "startCardHandshake",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"type": "object", "additionalProperties": true}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Handshake token and charge details.",
+            "content": {"application/json": {"schema": {"type": "object", "additionalProperties": true}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"}
+        }
+      }
+    },
+    "/api/v1/billing/complete": {
+      "post": {
+        "tags": ["Onboarding"],
+        "summary": "Finalize Tranzila card checkout",
+        "description": "Step 2 of the Tranzila card flow. After Hosted Fields charges the card, POST the transaction response here to provision the API key, create the subscription, send the receipt and return the key + dashboard URL.",
+        "operationId": "completeCardCheckout",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"type": "object", "additionalProperties": true}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Subscription activated. API key issued.",
+            "content": {"application/json": {"schema": {"type": "object", "additionalProperties": true}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"}
+        }
+      }
+    },
+    "/api/v1/billing/paypal-subscribe": {
+      "post": {
+        "tags": ["Onboarding"],
+        "summary": "Activate PayPal subscription",
+        "description": "After the customer approves a subscription via the PayPal JS SDK in a browser, POST the resulting `subscription_id` here to verify it with PayPal and provision the API key.",
+        "operationId": "paypalSubscribe",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"type": "object", "additionalProperties": true}}}
+        },
+        "responses": {
+          "200": {
+            "description": "Subscription verified and activated.",
+            "content": {"application/json": {"schema": {"type": "object", "additionalProperties": true}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"}
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ApiKeyAuth": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key",
+        "description": "Obtain a free key at https://sentisift.com/pricing.html (human-only step: Cloudflare Turnstile). Store the key in a server-side environment variable (e.g. `SENTISIFT_API_KEY`). Call the API from a server only, and keep the key out of logs and commits."
+      }
+    },
+    "schemas": {
+      "Comment": {
+        "type": "object",
+        "required": ["text", "author", "time"],
+        "properties": {
+          "text": {"type": "string", "description": "The comment text to analyze.", "example": "Great article, very informative!"},
+          "author": {"type": "string", "description": "Username or display name of the commenter.", "example": "reader1"},
+          "time": {"type": "string", "description": "Timestamp, ISO 8601 preferred.", "example": "2026-03-28T10:00:00"},
+          "likes": {"type": "integer", "description": "Number of likes/upvotes. Drives the likes-weighted Omega Ratio. Re-send on every batch with the current count to keep Intelligence numbers accurate. Already-seen comments are absorbed as free metadata updates, with no second moderation and no charge.", "default": 0, "minimum": 0},
+          "dislikes": {"type": "integer", "description": "Number of dislikes/downvotes. Stored on every re-send. Not yet used in Omega weighting (reserved for a future calibration).", "default": 0, "minimum": 0},
+          "is_reply": {"type": "boolean", "description": "Whether this comment is a reply to another. Stored as metadata. It leaves the Omega weight unchanged: replies count as full sentiment signal, scaled by their own likes.", "default": false},
+          "reply_to": {"type": "string", "description": "Optional parent-comment identifier (your CMS's comment ID or the parent's author+time). Stored for future tree-aware analysis. Current scoring ignores it.", "default": ""}
+        }
+      },
+      "ArticleMetadata": {
+        "type": "object",
+        "required": ["article_url"],
+        "additionalProperties": true,
+        "description": "Article context. Send only article_url: SentiSift fetches the post's title and body itself and infers its tone. (For comments arriving via a connected X / Instagram / Facebook account, the post text comes straight from the platform.) Any extra fields you send are ignored.",
+        "properties": {
+          "article_url": {"type": "string", "format": "uri", "description": "Full URL of the article or post. This is the ONLY field SentiSift needs: it identifies the article (to group comments and accumulate Intelligence over time) and is the URL SentiSift fetches once to read the article's title + body for contextual scoring. URLs are normalized internally.", "example": "https://example.com/news/economy-q1-report"}
+        }
+      },
+      "AnalyzeRequest": {
+        "type": "object",
+        "required": ["metadata", "comments"],
+        "properties": {
+          "metadata": {"$ref": "#/components/schemas/ArticleMetadata"},
+          "comments": {
+            "type": "array",
+            "description": "Batch of comments. Size caps: Free 50, paid tiers 10,000. The cap applies to the full array including re-sends of already-seen comments. Only net-new comments are billed.",
+            "items": {"$ref": "#/components/schemas/Comment"},
+            "minItems": 1,
+            "maxItems": 10000
+          }
+        }
+      },
+      "VoteUpdates": {
+        "type": "object",
+        "description": "Summary of vote-metadata absorption for re-sent comments. See the 'Re-sending batches with vote updates' section of the API docs.",
+        "properties": {
+          "buffer_rows_updated": {"type": "integer", "description": "Pending (not-yet-processed) buffer rows whose likes / dislikes / reply metadata changed in this request."},
+          "accumulated_rows_updated": {"type": "integer", "description": "Already-scored rows whose likes / dislikes / reply metadata changed in this request. These refresh the weighted Omega Ratio."},
+          "buffer_votes_unchanged": {"type": "integer", "description": "Re-sent comments already in the buffer whose vote counts matched what we had (observability counter)."},
+          "accumulated_votes_unchanged": {"type": "integer", "description": "Re-sent comments already in the scored store whose vote counts matched what we had."}
+        }
+      },
+      "ProcessedComment": {
+        "type": "object",
+        "required": ["text", "username", "timestamp", "sentiment_label", "composite_score", "is_influence"],
+        "properties": {
+          "text": {"type": "string"},
+          "username": {"type": "string", "description": "Comment author. For real comments, the platform username as supplied. For Discussion Enhancement comments, the SentiSift persona display name (e.g. \"Sam SentiSift\") which MUST be rendered unchanged per the Influence Disclosure clause of the Terms of Service."},
+          "timestamp": {"type": "string"},
+          "sentiment_label": {"type": "string", "enum": ["Toxic", "Negative", "Neutral", "Positive", "Saccharine"]},
+          "composite_score": {"type": "number", "description": "Overall quality score, 0.0 (most negative) to 1.0 (most positive).", "minimum": 0, "maximum": 1},
+          "sentiment_confidence": {"type": "number", "description": "Confidence of classification (0-1). Omitted for very short comments or when uncalibrated.", "minimum": 0, "maximum": 1},
+          "sentiment_polarity": {"type": "number", "description": "Directional sentiment from -1.0 to +1.0. Omitted when sentiment_confidence is omitted.", "minimum": -1, "maximum": 1},
+          "language": {"type": "string", "description": "Detected language code (e.g. en, he, ar)."},
+          "is_influence": {"type": "boolean", "description": "false for real comments, true for Discussion Enhancement comments authored by SentiSift's disclosed AI persona (Professional/Enterprise only)."},
+          "author_disclosure": {"type": "string", "description": "Disclosure label for AI-authored comments. Present and set to \"ai-sentisift\" on every comment where is_influence=true. Absent on real comments. Customers MUST surface this disclosure to end users (either by rendering the persona username unchanged, or by adding an explicit \"AI\" badge in the UI).", "enum": ["ai-sentisift"]},
+          "persona_display_name": {"type": "string", "description": "The literal author label SentiSift expects the customer's frontend to render for the Discussion Enhancement comment. Present when is_influence=true. Customers agreeing to the Terms of Service render this name unchanged."}
+        }
+      },
+      "Moderation": {
+        "type": "object",
+        "required": ["mode", "total_analyzed", "total_approved", "total_removed", "removal_breakdown"],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": ["off", "low", "medium", "high", "advanced"],
+            "description": "The customer-selected moderation level applied to this response. Set in the dashboard at https://dashboard.sentisift.com/moderate."
+          },
+          "advanced": {
+            "$ref": "#/components/schemas/ModerationAdvanced",
+            "description": "Present only when mode is 'advanced'. Echoes the three independent settings that drove the filter for this response."
+          },
+          "total_analyzed": {"type": "integer", "description": "All buffered comments analyzed in this run, earlier batches included."},
+          "total_approved": {"type": "integer"},
+          "total_removed": {"type": "integer"},
+          "removal_breakdown": {
+            "type": "object",
+            "properties": {
+              "bot_spam": {"type": "integer"},
+              "commercial": {"type": "integer"},
+              "negative_score": {"type": "integer"},
+              "positive_score": {"type": "integer"}
+            }
+          }
+        }
+      },
+      "ModerationAdvanced": {
+        "type": "object",
+        "description": "Independent moderation controls active when the customer picks the Advanced preset. Each field maps to a single filtering dimension.",
+        "required": ["block_bots", "block_commercial", "toxicity_level"],
+        "properties": {
+          "block_bots": {
+            "type": "boolean",
+            "description": "When true, comments flagged as bots or spam are removed from the response."
+          },
+          "block_commercial": {
+            "type": "boolean",
+            "description": "When true, comments flagged as commercial pitches are removed from the response."
+          },
+          "toxicity_level": {
+            "type": "string",
+            "enum": ["off", "low", "medium", "high"],
+            "description": "Controls the negative-score threshold. 'off' disables toxicity removal and 'high' matches the High preset threshold."
+          }
+        }
+      },
+      "Intelligence": {
+        "type": "object",
+        "description": "Crowd-level analytics. Professional and Enterprise only.",
+        "properties": {
+          "discussion_themes": {"type": "string", "description": "Framing sentence plus bullet-point themes of what the crowd is saying."},
+          "omega_ratio": {"type": "number", "minimum": -1, "maximum": 1, "description": "Overall mood from -1 (entirely negative) through 0 (balanced) to +1 (entirely positive)."},
+          "omega_interpretation": {"type": "string", "enum": ["strongly_negative", "negative", "slightly_negative", "balanced", "slightly_positive", "positive", "strongly_positive"]},
+          "accumulated_comments": {"type": "integer", "description": "Total comments tracked for this article across all requests."},
+          "sentiment_balance": {
+            "type": "object",
+            "properties": {
+              "positive_mass": {"type": "number"},
+              "negative_mass": {"type": "number"}
+            }
+          },
+          "sentiment_distribution": {
+            "type": "object",
+            "additionalProperties": {"type": "integer"},
+            "description": "Count of moderated, accumulated comments per sentiment tier across the entire article (Toxic, Negative, Neutral, Positive, Saccharine). Tiers with zero count are omitted. Mirrors the top-level summary.sentiment_distribution but is scoped to the accumulated_comments set used to compute omega_ratio, so the breakdown stays consistent with the crowd-level mood."
+          }
+        }
+      },
+      "AnalyzeResponse": {
+        "type": "object",
+        "description": "The unified response body returned by every successful POST /api/v1/analyze (and GET /api/v1/results). Same shape regardless of whether a processing window has produced a fresh result since the customer's last poll: `comments[]` and `influence_comments[]` are empty when nothing is ready, populated when a window just delivered. The wire carries no `status` discriminator: the customer reads the populated fields and renders whatever is present.",
+        "required": [
+          "request_id", "article_url", "submitted", "net_new",
+          "comments", "influence_comments", "moderation", "vote_updates",
+          "buffered_count", "next_processing_at",
+          "seconds_until_next_processing", "processing_interval_seconds",
+          "comments_used", "comment_balance", "processing_time_ms", "message"
+        ],
+        "properties": {
+          "request_id": {"type": "string", "description": "Per-request correlation ID. It mirrors the X-Request-ID header."},
+          "article_url": {"type": "string", "description": "The article as this request named it."},
+          "submitted": {"type": "integer", "description": "Total comments in this request's comments[] array, including re-sends of already-seen comments."},
+          "net_new": {"type": "integer", "description": "Subset of submitted[] classified as net-new (queued for the next processing window)."},
+          "comments": {
+            "type": "array",
+            "description": "Moderated comments delivered on this call. Empty until the next processing window fires, then populated as a one-shot delivery the call after a window completes. Bots, spam, commercial and extreme-sentiment comments have already been removed.",
+            "items": {"$ref": "#/components/schemas/ProcessedComment"}
+          },
+          "influence_comments": {
+            "type": "array",
+            "description": "AI-persona Discussion Enhancement rows to interleave with `comments[]` by `timestamp`. Each carries `is_influence: true`, `author_disclosure: \"ai-sentisift\"`, and `persona_display_name` (which the Influence Disclosure clause of the Terms of Service requires you to render unchanged). Empty on Free/Starter tiers and until the Discussion Enhancement engine has fired for this article.",
+            "items": {"$ref": "#/components/schemas/ProcessedComment"}
+          },
+          "intelligence": {
+            "oneOf": [
+              {"$ref": "#/components/schemas/Intelligence"},
+              {"type": "null"}
+            ],
+            "description": "Themes / Omega Ratio / sentiment balance for the accumulated discussion. `null` until enough comments have been processed (Professional/Enterprise only)."
+          },
+          "moderation": {"$ref": "#/components/schemas/Moderation"},
+          "vote_updates": {"$ref": "#/components/schemas/VoteUpdates"},
+          "buffered_count": {"type": "integer", "description": "Comments currently queued for the next processing window. Drops to zero after a window delivers."},
+          "next_processing_at": {"type": "string", "format": "date-time", "description": "ISO UTC timestamp of the next scheduled processing window for this article. The server runs the pipeline at most once per configured server-side interval."},
+          "seconds_until_next_processing": {"type": "integer", "minimum": 0, "description": "Convenience countdown in seconds until the next processing window. Clamped at 0 from below."},
+          "processing_interval_seconds": {"type": "integer", "minimum": 0, "description": "Server-side window interval in seconds. Single value for all traffic. Operators tune it based on infrastructure capacity."},
+          "comments_used": {"type": "integer", "description": "Comments billed in this request. Equals the number of net-new comments delivered through a processing window in this call. Re-sends with updated likes / dislikes are absorbed for free and do not count. 0 when no window delivered."},
+          "comment_balance": {"type": "integer", "description": "Remaining comment balance after this call."},
+          "processing_time_ms": {"type": "integer", "description": "Request-side latency in milliseconds. The pipeline run itself happens between polls and does not count against this value."},
+          "message": {"type": "string", "description": "Operator hint. Empty (\"\") on the happy path, populated when something needs your attention (most commonly, insufficient balance to process the queued buffer)."},
+          "model": {"type": "string", "description": "Identifier of the scoring model used. Present when a processing window delivered comments on this call."},
+          "model_version": {"type": "string", "description": "Version of the scoring model used. Present when a processing window delivered comments on this call."},
+          "comments_used_from_balance": {"type": "integer", "description": "Portion of `comments_used` that consumed the regular comment balance."},
+          "comments_used_from_overage": {"type": "integer", "description": "Portion of `comments_used` that consumed the customer's opt-in overage allowance."},
+          "overage_total_this_cycle": {"type": "integer", "description": "Cumulative overage comments consumed in the current billing cycle. Present when overage is enabled."},
+          "summary": {"type": "object", "additionalProperties": true, "description": "Optional pipeline summary (sentiment / language counts). Present only when `response.include_summary` is enabled server-side."},
+          "influence_pending": {"type": "boolean", "description": "Async deployments only: when true, Intelligence and Discussion Enhancement will arrive in the next /analyze response for the same article."},
+          "reason": {"type": "string", "description": "Machine-readable code accompanying `message` when relevant (e.g. `insufficient_balance`, `payg_cap_reached`)."}
+        }
+      },
+      "CommentGrant": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "integer"},
+          "source": {"type": "string", "description": "e.g. subscription_renewal, topup, free_signup"},
+          "comments_granted": {"type": "integer"},
+          "comments_remaining": {"type": "integer"},
+          "granted_at": {"type": "string", "format": "date-time"},
+          "expires_at": {"type": "string", "format": "date-time"}
+        }
+      },
+      "Subscription": {
+        "type": "object",
+        "nullable": true,
+        "description": "null for free-tier keys.",
+        "properties": {
+          "status": {"type": "string", "enum": ["active", "cancelled", "past_due"]},
+          "plan": {"type": "string"},
+          "billing_interval": {
+            "type": "string",
+            "enum": ["monthly", "annual"],
+            "description": "How often the customer is charged. 'monthly' charges every 30 days and grants the comment allowance on each charge. 'annual' charges once per 365 days and drips the same monthly comment allowance every 30 days for 12 cycles. The legacy alias 'yearly' is accepted on input but normalised to 'annual'."
+          },
+          "current_period_start": {"type": "string", "format": "date-time"},
+          "current_period_end": {"type": "string", "format": "date-time", "description": "End of the current billing period. For annual subs this is ~365 days after start, for monthly ~30 days."},
+          "next_grant_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true,
+            "description": "Annual subs only. Timestamp of the next monthly comment drip. NULL for monthly subs (their grant is tied to the renewal charge on current_period_end)."
+          },
+          "cancelled_at": {"type": "string", "format": "date-time", "nullable": true}
+        }
+      },
+      "UsageResponse": {
+        "type": "object",
+        "required": ["status", "customer_name", "tier", "comment_balance"],
+        "properties": {
+          "status": {"type": "string", "enum": ["success"]},
+          "customer_name": {"type": "string"},
+          "tier": {"type": "string", "enum": ["free", "payg", "starter", "professional", "enterprise"]},
+          "comment_balance": {"type": "integer"},
+          "usage": {
+            "type": "object",
+            "properties": {
+              "today_requests": {"type": "integer"},
+              "month_requests": {"type": "integer"},
+              "total_requests": {"type": "integer"},
+              "total_comments_analyzed": {"type": "integer"},
+              "total_comments_billed": {"type": "integer"},
+              "total_comments_purchased": {"type": "integer"},
+              "avg_response_ms": {"type": "integer"}
+            }
+          },
+          "limits": {
+            "type": "object",
+            "properties": {
+              "max_comments_per_request": {"type": "integer"}
+            }
+          },
+          "features": {
+            "type": "object",
+            "properties": {
+              "moderate": {"type": "boolean"},
+              "intelligence": {"type": "boolean"},
+              "influence": {"type": "boolean"}
+            }
+          },
+          "comment_grants": {
+            "type": "array",
+            "description": "Active comment allocations ordered by expiry (soonest first). Consumed in FIFO order.",
+            "items": {"$ref": "#/components/schemas/CommentGrant"}
+          },
+          "subscription": {"$ref": "#/components/schemas/Subscription"},
+          "influence_stats": {
+            "type": "object",
+            "description": "Present if the Discussion Enhancement feature is enabled.",
+            "properties": {
+              "total_comments_generated": {"type": "integer"},
+              "articles_influenced": {"type": "integer"},
+              "today_comments_generated": {"type": "integer"},
+              "last_influence_at": {"type": "string", "format": "date-time"},
+              "avg_omega_improvement": {"type": "number"}
+            }
+          }
+        }
+      },
+      "Progress": {
+        "type": "object",
+        "description": "Model-loading progress reported by /health. Present on every response (both ready and loading). Compute a 0.0-1.0 fraction with current/total if needed.",
+        "required": ["current", "total", "scorer_name"],
+        "properties": {
+          "current": {"type": "integer", "example": 17, "description": "Number of scorer-load steps completed."},
+          "total": {"type": "integer", "example": 17, "description": "Total scorer-load steps."},
+          "scorer_name": {"type": "string", "example": "finalizing", "description": "Name of the scorer currently loading, or 'finalizing' once all scorers are ready."}
+        }
+      },
+      "HealthReady": {
+        "type": "object",
+        "required": ["status"],
+        "properties": {
+          "status": {"type": "string", "enum": ["ready"]},
+          "progress": {"$ref": "#/components/schemas/Progress"},
+          "model_name": {"type": "string", "example": "SentiSift_text_metrics"},
+          "model_version": {"type": "string", "example": "1.1"},
+          "load_time": {"type": "number", "example": 8.9, "description": "Seconds the model load took on the most recent (re)load."},
+          "error": {"type": "string", "nullable": true, "description": "Most recent load error, or null if none."}
+        }
+      },
+      "HealthLoading": {
+        "type": "object",
+        "required": ["status"],
+        "properties": {
+          "status": {"type": "string", "enum": ["loading"]},
+          "progress": {"$ref": "#/components/schemas/Progress"},
+          "model_name": {"type": "string"},
+          "model_version": {"type": "string"},
+          "error": {"type": "string", "nullable": true}
+        }
+      },
+      "SignupRequest": {
+        "type": "object",
+        "required": ["customer_name", "email", "turnstile_token"],
+        "properties": {
+          "customer_name": {"type": "string", "example": "Acme News"},
+          "email": {"type": "string", "format": "email", "example": "dev@acme.example"},
+          "company": {"type": "string", "example": "Acme Corp"},
+          "turnstile_token": {"type": "string", "description": "Cloudflare Turnstile token. Must come from a real browser on sentisift.com/pricing.html. Cannot be produced by an agent."}
+        }
+      },
+      "SignupResponse": {
+        "type": "object",
+        "required": ["status", "api_key", "tier", "comment_balance"],
+        "properties": {
+          "status": {"type": "string", "enum": ["success"]},
+          "api_key": {"type": "string", "description": "The raw API key. Shown exactly ONCE, so store it immediately.", "example": "sk_sentisift_aBcDeFgHiJkLmNoPqRsT..."},
+          "tier": {"type": "string", "example": "free"},
+          "comment_balance": {"type": "integer", "example": 1000},
+          "email_status": {"type": "string", "enum": ["sent", "skipped_no_smtp", "failed"]},
+          "dashboard_url": {"type": "string", "format": "uri"}
+        }
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "required": ["status", "error"],
+        "properties": {
+          "status": {"type": "string", "enum": ["error"]},
+          "error": {"type": "string", "description": "Human-readable error message."},
+          "docs_url": {"type": "string", "format": "uri", "description": "Deep link to the relevant section of the HTML docs. For validation errors, this targets the exact field row (e.g. #request-format-comment-author for a missing author). Follow this to learn how to fix the error without human help.", "example": "https://sentisift.com/api-docs.html#request-format-comment-author"},
+          "request_id": {"type": "string", "description": "Correlation ID for support. Include when reporting issues."},
+          "retry_after": {"type": "integer", "description": "Present on 429 responses. Seconds to wait before retrying.", "example": 30}
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Malformed request. Check required fields (comment.text/author/time and metadata.article_url). The `docs_url` field in the response deep-links to the exact row that triggered the failure.",
+        "content": {
+          "application/json": {
+            "schema": {"$ref": "#/components/schemas/ErrorResponse"},
+            "example": {
+              "status": "error",
+              "error": "Comment at index 0 missing required field: 'author'.",
+              "docs_url": "https://sentisift.com/api-docs.html#request-format-comment-author",
+              "request_id": "a1b2c3d4-..."
+            }
+          }
+        }
+      },
+      "Unauthorized": {
+        "description": "API key missing, invalid, or deactivated. Check the X-API-Key header.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}
+      },
+      "RateLimited": {
+        "description": "Too many requests in a short window. Back off using the Retry-After header.",
+        "headers": {
+          "Retry-After": {
+            "description": "Seconds to wait before retrying.",
+            "schema": {"type": "integer"}
+          }
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}
+      },
+      "PaymentRequired": {
+        "description": "Comment balance is exhausted and overage is not enabled. Top up the account or enable overage to continue.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}
+      },
+      "ServerError": {
+        "description": "Unexpected server-side error. Email support@sentisift.com if persistent.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}
+      },
+      "NotFound": {
+        "description": "This account sent no comments for that article address.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}
+      },
+      "ServiceLoading": {
+        "description": "Models are still loading after a restart (typically 10-60 seconds). Retry shortly.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}}
+      }
+    }
+  }
+}

@@ -25,32 +25,32 @@ const client = new SentiSift();  // reads SENTISIFT_API_KEY from env
 
 const result = await client.analyze({
   articleUrl: "https://example.com/article/1",
-  articleText: "The full article body...",  // recommended on the first batch only
-  title: "My Article Title",
   comments: [
     { text: "Great article!", author: "alice", time: "2026-04-18T10:00:00" },
     { text: "This is wrong.", author: "bob", time: "2026-04-18T10:05:00" },
   ],
 });
 
-if (result.status === "buffered") {
-  console.log(`Buffered ${result.buffered_count}/${result.threshold} - not yet analyzed`);
-} else if (result.status === "processed") {
-  for (const c of result.comments) {
-    const tag = c.is_influence ? " (SentiSift)" : "";
-    console.log(`${c.sentiment_label.padEnd(12)} ${c.text}${tag}`);
-  }
-  console.log(`Balance: ${result.comment_balance} comments`);
+for (const c of result.comments) {
+  console.log(`${c.sentiment_label.padEnd(12)} ${c.text}`);
 }
+if (result.buffered_count) {
+  console.log(`${result.buffered_count} comments wait. Call again in ${result.seconds_until_next_processing} seconds.`);
+}
+console.log(`Balance: ${result.comment_balance} comments`);
 ```
+
+The first call for an article queues its comments, so it prints how long they wait. Call again after that and the answer carries them. `client.waitForResults(...)` takes the same input and does the waiting for you, which suits a script.
 
 Get a free API key (1,000 comments, no credit card) at [sentisift.com/pricing](https://sentisift.com/pricing.html).
 
 ## Core concepts
 
-- **Buffered batching.** Small batches are buffered per article until a processing threshold is reached. Below-threshold requests return `status: "buffered"` with no billing. Above-threshold requests return `status: "processed"` with analysis results for *all* accumulated comments for that article.
-- **Article text on first batch.** Send `articleText` on the first batch for each article (we cache it and use it for contextual analysis). Skip it on later batches for the same article.
-- **URL normalization.** `https://example.com/a` and `https://EXAMPLE.COM/a/` map to the same article.
+- **One answer.** `analyze()` and `getResults()` answer one shape, `AnalyzeResponse`. A call queues its comments and answers at once: `comments` is empty and `buffered_count` says how many wait. The call after the next processing window carries that window's comments, once, so store them. `result.delivered` tells the two apart.
+- **SentiSift's own comments.** On Professional and Enterprise, `influence_comments` holds the comments SentiSift's disclosed persona wrote. Merge them into `comments` by `timestamp` and show each under its `persona_display_name` unchanged.
+- **The article.** Send `articleUrl` alone. SentiSift reads the article there.
+- **Sending again is free.** SentiSift knows a comment by its author, text and time. Send it again with its current likes and its votes are refreshed, with no second moderation and no charge.
+- **URL normalization.** `https://example.com/a` and `https://EXAMPLE.COM/a/` are one article.
 
 Full details: [sentisift.com/api-docs.html](https://sentisift.com/api-docs.html).
 
@@ -59,7 +59,7 @@ Full details: [sentisift.com/api-docs.html](https://sentisift.com/api-docs.html)
 ```typescript
 const client = new SentiSift({
   apiKey: "sk_sentisift_...",              // or set SENTISIFT_API_KEY env
-  baseUrl: "https://api.sentisift.com",    // override for testing
+  baseUrl: "https://api.sentisift.com",    // or set SENTISIFT_BASE_URL env
   timeoutMs: 30000,                        // per-request timeout
   maxRetries: 3,                           // retries on 429 and 503
   userAgent: "my-app/1.0",                 // override default
@@ -69,26 +69,40 @@ const client = new SentiSift({
 
 ## Handling responses
 
-TypeScript's discriminated union makes response handling type-safe:
-
 ```typescript
 const result = await client.analyze({ articleUrl, comments });
 
-if (result.status === "buffered") {
-  // type: BufferedResponse
-  return;  // keep collecting
+// SentiSift's own comments have a list of their own. Draw the two in the order they were written.
+const thread = [...result.comments, ...result.influence_comments].sort((a, b) =>
+  a.timestamp.localeCompare(b.timestamp),
+);
+for (const c of thread) {
+  render(c.text, c.sentiment_label, c.composite_score, c.persona_display_name ?? c.username);
 }
 
-// type: ProcessedResponse
-for (const c of result.comments) {
-  render(c.text, c.sentiment_label, c.composite_score, c.is_influence);
-}
-
+// Intelligence comes on Professional and Enterprise.
 if (result.intelligence) {
   console.log(result.intelligence.discussion_themes);
   console.log(`Mood: ${result.intelligence.omega_interpretation}`);
 }
+
+// Empty unless you have something to do, such as topping up.
+if (result.message) console.log(result.message);
 ```
+
+## Upgrading from 0.1.x
+
+Code written for 0.1.x compiles and runs unchanged. What it reads now has a new home:
+
+| 0.1.x | 0.2.0 |
+|---|---|
+| `result.status === "buffered"` or `"processed"` | `result.delivered`, false or true. `status` still answers the two words. |
+| The types `BufferedResponse` and `ProcessedResponse` | `AnalyzeResponse`. Both names stay as aliases of it. |
+| `result.threshold` | It reads `undefined`. A clock starts the processing, and `seconds_until_next_processing` reads it. |
+| SentiSift's own comments inside `result.comments` | `result.influence_comments`. Merge the two by `timestamp`. |
+| `articleText`, `title`, `tone`, `source`, `category` | Accepted and not sent. SentiSift reads the article itself. |
+
+`delivered` and `status` are laid on the answer by this package and stay out of `JSON.stringify(result)`, which is the API's own body.
 
 ## Error handling
 
@@ -101,6 +115,7 @@ import {
   SentiSiftValidationError,
   SentiSiftRateLimitError,
   SentiSiftServiceLoadingError,
+  SentiSiftNotFoundError,
 } from "@sentisift/client";
 
 try {
@@ -116,6 +131,8 @@ try {
     console.log("Invalid API key.");
   } else if (err instanceof SentiSiftServiceLoadingError) {
     console.log("Models still loading.");
+  } else if (err instanceof SentiSiftNotFoundError) {
+    console.log("Your account sent no comments for that article.");
   } else if (err instanceof SentiSiftError) {
     console.log(`Unexpected error: ${err.message}`);
   } else {
@@ -133,7 +150,7 @@ The SDK automatically retries on HTTP 429 (respecting `Retry-After`) and HTTP 50
 const usage = await client.getUsage();
 console.log(`${usage.comment_balance} comments on ${usage.tier} tier`);
 
-// Retrieve already-processed results for an article
+// An article's moderated history and its queue, in the same shape
 const result = await client.getResults({ articleUrl: "https://example.com/a" });
 
 // Service readiness
@@ -148,7 +165,7 @@ if (health.status === "loading") {
 Follows [semantic versioning](https://semver.org/). Before `1.0.0`, minor versions may include breaking changes (documented in [CHANGELOG.md](CHANGELOG.md)). Pin a version in production:
 
 ```json
-"@sentisift/client": "^0.1.1"
+"@sentisift/client": "^0.2.0"
 ```
 
 ## Links

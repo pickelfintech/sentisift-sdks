@@ -67,9 +67,11 @@ Then add the SentiSift entry to your host's MCP config (Claude Desktop's `claude
 ├── python/                Python SDK (sentisift on PyPI)
 ├── node/                  Node SDK (@sentisift/client on npm)
 ├── mcp/                   MCP server (sentisift-mcp on PyPI)
+├── contract/              The API's contract, a copy of sentisift.com/openapi.json, and its two sample answers
+├── release_check/         Checks that hold the packages, the contract and the registries together
 ├── OVERVIEW.md            Endpoint coverage matrix, supported platforms, release history
-├── RELEASE_RUNBOOK.md     AI-driven release procedure (read this for any version bump)
-├── RELEASE_CHECKLIST.md   Engineering line-by-line checklist
+├── RELEASE_RUNBOOK.md     How a release goes out, its order and its proof
+├── RELEASE_CHECKLIST.md   The files each change touches
 └── .gitlab-ci.yml         CI: tests on every push; publishes on tag push
 ```
 

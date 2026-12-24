@@ -1,0 +1,114 @@
+{
+  "smallest": {
+    "request_id": "",
+    "article_url": "",
+    "submitted": 0,
+    "net_new": 0,
+    "comments": [],
+    "influence_comments": [],
+    "moderation": {
+      "mode": "off",
+      "total_analyzed": 0,
+      "total_approved": 0,
+      "total_removed": 0,
+      "removal_breakdown": {}
+    },
+    "vote_updates": {},
+    "buffered_count": 0,
+    "next_processing_at": "2026-12-22T18:00:00+00:00",
+    "seconds_until_next_processing": 0,
+    "processing_interval_seconds": 0,
+    "comments_used": 0,
+    "comment_balance": 0,
+    "processing_time_ms": 0,
+    "message": ""
+  },
+  "fullest": {
+    "request_id": "request_id שלום",
+    "article_url": "article_url שלום",
+    "submitted": 795,
+    "net_new": 112,
+    "comments": [
+      {
+        "text": "text שלום",
+        "username": "username שלום",
+        "timestamp": "timestamp שלום",
+        "sentiment_label": "Saccharine",
+        "composite_score": 0.509,
+        "sentiment_confidence": 0.601,
+        "sentiment_polarity": 0.054,
+        "language": "language שלום",
+        "is_influence": false
+      }
+    ],
+    "influence_comments": [
+      {
+        "text": "text שלום",
+        "username": "username שלום",
+        "timestamp": "timestamp שלום",
+        "sentiment_label": "Saccharine",
+        "composite_score": 0.509,
+        "sentiment_confidence": 0.601,
+        "sentiment_polarity": 0.054,
+        "language": "language שלום",
+        "is_influence": true,
+        "author_disclosure": "ai-sentisift",
+        "persona_display_name": "persona_display_name שלום"
+      }
+    ],
+    "intelligence": {
+      "discussion_themes": "discussion_themes שלום",
+      "omega_ratio": 0.73,
+      "omega_interpretation": "strongly_positive",
+      "accumulated_comments": 516,
+      "sentiment_balance": {
+        "positive_mass": 715.5,
+        "negative_mass": 249.5
+      },
+      "sentiment_distribution": {
+        "another": 457
+      }
+    },
+    "moderation": {
+      "mode": "advanced",
+      "advanced": {
+        "block_bots": true,
+        "block_commercial": true,
+        "toxicity_level": "high"
+      },
+      "total_analyzed": 702,
+      "total_approved": 897,
+      "total_removed": 428,
+      "removal_breakdown": {
+        "bot_spam": 288,
+        "commercial": 559,
+        "negative_score": 151,
+        "positive_score": 595
+      }
+    },
+    "vote_updates": {
+      "buffer_rows_updated": 104,
+      "accumulated_rows_updated": 306,
+      "buffer_votes_unchanged": 730,
+      "accumulated_votes_unchanged": 204
+    },
+    "buffered_count": 249,
+    "next_processing_at": "2026-12-22T18:00:00+00:00",
+    "seconds_until_next_processing": 633,
+    "processing_interval_seconds": 574,
+    "comments_used": 808,
+    "comment_balance": 519,
+    "processing_time_ms": 740,
+    "message": "message שלום",
+    "model": "model שלום",
+    "model_version": "model_version שלום",
+    "comments_used_from_balance": 238,
+    "comments_used_from_overage": 80,
+    "overage_total_this_cycle": 870,
+    "summary": {
+      "another": "kept"
+    },
+    "influence_pending": true,
+    "reason": "reason שלום"
+  }
+}

@@ -24,27 +24,26 @@ result = client.analyze(
         {"text": "Great article, very informative!", "author": "alice", "time": "2026-04-18T10:00:00"},
         {"text": "This is wrong on so many levels.", "author": "bob", "time": "2026-04-18T10:05:00"},
     ],
-    article_text="The full article body goes here...",  # recommended on the first batch only
-    title="My Article Title",
 )
 
-if result.status == "buffered":
-    print(f"Buffered {result.buffered_count}/{result.threshold} comments - not yet analyzed")
-elif result.status == "processed":
-    for comment in result.comments:
-        tag = " (SentiSift)" if comment.is_influence else ""
-        print(f"{comment.sentiment_label:<12} {comment.text}{tag}")
-    print(f"Balance: {result.comment_balance} comments remaining")
+for comment in result.comments:
+    print(f"{comment.sentiment_label:<12} {comment.text}")
+if result.buffered_count:
+    print(f"{result.buffered_count} comments wait. Call again in {result.seconds_until_next_processing} seconds.")
+print(f"Balance: {result.comment_balance} comments remaining")
 ```
+
+The first call for an article queues its comments, so it prints how long they wait. Call again after that and the answer carries them. `client.wait_for_results(...)` takes the same arguments and does the waiting for you, which suits a script.
 
 Get a free API key (1,000 comments, no credit card) at [sentisift.com/pricing](https://sentisift.com/pricing.html).
 
 ## Core concepts
 
-- **Buffered batching.** Small batches are buffered per article until a processing threshold is reached. Below-threshold requests return `status="buffered"` with no billing. Above-threshold requests return `status="processed"` with analysis results for *all* accumulated comments for that article.
-- **Article text on first batch.** Send `article_text` on the first batch for each article (we cache it and use it for contextual analysis). Skip it on later batches for the same article.
-- **URL normalization.** `https://example.com/a` and `https://EXAMPLE.COM/a/` map to the same article.
-- **Deduplication.** Comments are deduplicated by `(author, text, time)`, so overlapping batches are safe.
+- **One answer.** `analyze()` and `get_results()` answer one shape, `AnalyzeResponse`. A call queues its comments and answers at once: `comments` is empty and `buffered_count` says how many wait. The call after the next processing window carries that window's comments, once, so store them. `result.delivered` tells the two apart.
+- **SentiSift's own comments.** On Professional and Enterprise, `influence_comments` holds the comments SentiSift's disclosed persona wrote. Merge them into `comments` by `timestamp` and show each under its `persona_display_name` unchanged.
+- **The article.** Send `article_url` alone. SentiSift reads the article there.
+- **Sending again is free.** SentiSift knows a comment by `(author, text, time)`. Send it again with its current likes and its votes are refreshed, with no second moderation and no charge.
+- **URL normalization.** `https://example.com/a` and `https://EXAMPLE.COM/a/` are one article.
 
 Full details: [sentisift.com/api-docs.html](https://sentisift.com/api-docs.html).
 
@@ -53,7 +52,7 @@ Full details: [sentisift.com/api-docs.html](https://sentisift.com/api-docs.html)
 ```python
 client = SentiSift(
     api_key="sk_sentisift_...",            # or set SENTISIFT_API_KEY env var
-    base_url="https://api.sentisift.com",  # override for testing
+    base_url="https://api.sentisift.com",  # or set SENTISIFT_BASE_URL env var
     timeout=30.0,                          # per-request timeout in seconds
     max_retries=3,                         # retries on 429 and 503
     user_agent="my-app/1.0",               # override default (keep version visible)
@@ -63,24 +62,34 @@ client = SentiSift(
 ## Handling responses
 
 ```python
-from sentisift import BufferedResponse, ProcessedResponse
+result = client.analyze(article_url=article_url, comments=comments)
 
-result = client.analyze(article_url=..., comments=...)
+# SentiSift's own comments have a list of their own. Draw the two in the order they were written.
+for c in sorted(result.comments + result.influence_comments, key=lambda c: c.timestamp):
+    render(c.text, c.sentiment_label, c.composite_score, author=c.persona_display_name or c.username)
 
-if isinstance(result, BufferedResponse):
-    # Nothing to render yet. Keep collecting.
-    ...
-elif isinstance(result, ProcessedResponse):
-    # Render every entry in result.comments in order.
-    # Influence comments (on Pro/Enterprise) are flagged with is_influence=True.
-    for c in result.comments:
-        render(c.text, c.sentiment_label, c.composite_score, is_influence=c.is_influence)
+# Intelligence comes on Professional and Enterprise.
+if result.intelligence:
+    print(result.intelligence.discussion_themes)
+    print(f"Mood: {result.intelligence.omega_interpretation} ({result.intelligence.omega_ratio:+.2f})")
 
-    # Intelligence is only populated on Professional and Enterprise.
-    if result.intelligence:
-        print(result.intelligence.discussion_themes)
-        print(f"Mood: {result.intelligence.omega_interpretation} ({result.intelligence.omega_ratio:+.2f})")
+# Empty unless you have something to do, such as topping up.
+if result.message:
+    print(result.message)
 ```
+
+## Upgrading from 0.1.x
+
+Code written for 0.1.x runs unchanged. What it reads now has a new home, and each old name says so in a `DeprecationWarning`:
+
+| 0.1.x | 0.2.0 |
+|---|---|
+| `result.status == "buffered"` or `"processed"` | `result.delivered`, false or true. `status` still answers the two words. |
+| `isinstance(result, BufferedResponse)` | `not result.delivered`. Both classes stay, as kinds of `AnalyzeResponse`. |
+| `result.threshold` | It answers `None`. A clock starts the processing, and `seconds_until_next_processing` reads it. |
+| SentiSift's own comments inside `result.comments` | `result.influence_comments`. Merge the two by `timestamp`. |
+| `result.total_comments`, `approved_comments`, `sentiment_distribution`, `languages` | The same keys of `result.summary`. |
+| `article_text=`, `title=`, `tone=`, `source=`, `category=` | Accepted and not sent. SentiSift reads the article itself. |
 
 ## Error handling
 
@@ -93,6 +102,8 @@ from sentisift import (
     SentiSiftValidationError,
     SentiSiftRateLimitError,
     SentiSiftServiceLoadingError,
+    SentiSiftNotFoundError,
+    SentiSiftResponseError,
     SentiSiftServerError,
 )
 
@@ -108,6 +119,10 @@ except SentiSiftAuthError:
     print("Invalid API key.")
 except SentiSiftServiceLoadingError:
     print("Models still loading; try again shortly.")
+except SentiSiftNotFoundError:
+    print("Your account sent no comments for that article.")
+except SentiSiftResponseError as err:
+    print(f"This version cannot read the answer: {err}")  # pip install --upgrade sentisift
 except SentiSiftError as err:
     print(f"Unexpected error: {err}")
 ```
@@ -123,7 +138,7 @@ print(f"{usage.comment_balance} comments remaining on {usage.tier} tier")
 for grant in usage.comment_grants:
     print(f"  {grant.comments_remaining}/{grant.comments_granted} expires {grant.expires_at}")
 
-# Retrieve already-processed results for an article
+# An article's moderated history and its queue, in the same shape
 result = client.get_results(article_url="https://example.com/article")
 
 # Service readiness
@@ -154,7 +169,7 @@ def test_my_integration():
 This SDK follows [semantic versioning](https://semver.org/). Before `1.0.0`, minor versions may include breaking changes (documented in [CHANGELOG.md](CHANGELOG.md)). Pin a version in production:
 
 ```
-sentisift>=0.1,<0.2
+sentisift>=0.2,<0.3
 ```
 
 ## Links

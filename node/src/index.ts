@@ -11,6 +11,7 @@ export {
   SentiSiftRateLimitError,
   SentiSiftServiceLoadingError,
   SentiSiftServerError,
+  SentiSiftNotFoundError,
 } from "./errors.js";
 export type {
   AnalyzeInput,
@@ -19,11 +20,13 @@ export type {
   BufferedResponse,
   Comment,
   CommentGrant,
+  Delivery,
   ErrorResponse,
   HealthResponse,
   InfluenceStats,
   Intelligence,
   Moderation,
+  ModerationAdvanced,
   ProcessedComment,
   ProcessedResponse,
   Progress,
@@ -35,5 +38,6 @@ export type {
   UsageLimits,
   UsageResponse,
   UsageStats,
+  VoteUpdates,
 } from "./types.js";
-export { SDK_VERSION } from "./version.js";
+export { CONTRACT_SHAPE, SDK_VERSION } from "./version.js";
