@@ -72,7 +72,7 @@ Then add the SentiSift entry to your host's MCP config (Claude Desktop's `claude
 ├── OVERVIEW.md            Endpoint coverage matrix, supported platforms, release history
 ├── RELEASE_RUNBOOK.md     How a release goes out, its order and its proof
 ├── RELEASE_CHECKLIST.md   The files each change touches
-└── .gitlab-ci.yml         CI: tests on every push; publishes on tag push
+└── .gitlab-ci.yml         CI: tests on every push, publishes on tag push
 ```
 
 ## Versioning
@@ -96,7 +96,7 @@ Documentation is hosted on [sentisift.com](https://sentisift.com):
 
 ## License
 
-The SDK source code in this repository is **MIT licensed** — see [LICENSE](LICENSE). The SentiSift API service itself is a separate hosted service governed by the Terms of Service at [sentisift.com/terms.html](https://sentisift.com/terms.html). Use of the API requires an API key obtained from [sentisift.com/pricing](https://sentisift.com/pricing.html).
+The SDK source code in this repository is **MIT licensed** ([LICENSE](LICENSE)). The SentiSift API service itself is a separate hosted service governed by the Terms of Service at [sentisift.com/terms.html](https://sentisift.com/terms.html). Use of the API requires an API key obtained from [sentisift.com/pricing](https://sentisift.com/pricing.html).
 
 ## Contact
 
